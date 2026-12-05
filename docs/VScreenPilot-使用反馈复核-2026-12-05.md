@@ -220,6 +220,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-doc-facts.ps1
 - `...\capture_fast_test.py`（丢屏快速失败；本机 VDD 触发 43）
 - `...\dpi_matrix_test.py`（100/125/150/175/200% DPI 中心点击矩阵）
 - `...\reveal_grid_500b.py` / `...\reveal_grid_page_500.py`（500 行与 `row_start` 分页）
+- `...\reveal_grid_cross_view.py`（跨视口 `auto40`/`auto120`/`row_start=120/480`）
 - `...\vdd_cycles_v2.py` / `...\vdd_cold_once.py`（VDD 连续循环、43 后冷启动）
 - `...\ccw_props_retry.py`（CCW 新建项目/Add Device 复跑）
 - `tools/TestTool/targets/UiTarget`（`real-property-grid` / `reveal-grid` 模式）
