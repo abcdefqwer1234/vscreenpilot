@@ -63,6 +63,94 @@ internal sealed class UiaElementHandle : IDisposable
     /// <summary>请求 provider 把该控件滚入可见区；不支持时返回 false。</summary>
     public bool ScrollIntoView() => Dispatch(service => service.TryScrollIntoView(Element).Ok);
 
+    /// <summary>读取容器自身的 ScrollPattern 状态；不支持时 Ok=false。</summary>
+    public (bool Ok, bool Scrollable, double Percent) ScrollState() =>
+        Dispatch(service => service.GetScrollState(Element));
+
+    /// <summary>把容器滚到顶部；不支持 ScrollPattern 时返回 false。</summary>
+    public bool ScrollToTop()
+    {
+        (bool ok, bool scrollable, double percent) = ScrollState();
+
+        if (!ok || !scrollable)
+        {
+            return false;
+        }
+
+        if (percent >= 0 && percent <= 0.01)
+        {
+            return true;
+        }
+
+        (bool setOk, bool _, double after) =
+            Dispatch(service => service.SetVerticalScrollPercent(Element, 0));
+
+        if (setOk && (after < 0 || after <= 0.01))
+        {
+            return true;
+        }
+
+        for (int i = 0; i < 100; i++)
+        {
+            (bool stepOk, bool _, double stepAfter) = Dispatch(service =>
+                service.ScrollVertical(Element, ScrollAmount.ScrollAmount_LargeDecrement));
+
+            if (!stepOk)
+            {
+                break;
+            }
+
+            if (stepAfter < 0)
+            {
+                return true;
+            }
+
+            if (stepAfter <= 0.01)
+            {
+                return true;
+            }
+
+            if (Math.Abs(stepAfter - percent) < 0.01)
+            {
+                break;
+            }
+
+            percent = stepAfter;
+        }
+
+        return percent >= 0 && percent <= 0.01;
+    }
+
+    /// <summary>向下滚动一页；优先用 SetScrollPercent，失败再退回 LargeIncrement。</summary>
+    public bool ScrollDown(double stepPercent = 5)
+    {
+        (bool ok, bool scrollable, double before) = ScrollState();
+
+        if (!ok || !scrollable)
+        {
+            return false;
+        }
+
+        double target = before < 0 ? 10 : Math.Min(100, before + stepPercent);
+        (bool setOk, bool _, double after) =
+            Dispatch(service => service.SetVerticalScrollPercent(Element, target));
+
+        if (setOk)
+        {
+            if (after < 0)
+            {
+                return true;
+            }
+
+            return after > before + 0.01;
+        }
+
+        (bool stepOk, bool _, _) = Dispatch(service =>
+            service.ScrollVertical(Element, ScrollAmount.ScrollAmount_LargeIncrement));
+
+        return stepOk;
+    }
+
     /// <summary>滚动后重新读取几何/可见状态，避免继续使用旧的 offscreen 信息。</summary>
     public bool RefreshInfo()
     {
@@ -184,6 +272,7 @@ internal sealed class UiaService : IDisposable
 
     internal const int InvokePatternId = 10000;
     internal const int ValuePatternId = 10002;
+    internal const int ScrollPatternId = 10004;
     internal const int TextPatternId = 10014;
     internal const int ExpandCollapsePatternId = 10005;
     internal const int SelectionItemPatternId = 10010;
@@ -440,6 +529,17 @@ internal sealed class UiaService : IDisposable
 
     public (bool Ok, string? Strategy) TryScrollIntoView(IUIAutomationElement element) =>
         Patterns.TryScrollIntoView(element);
+
+    public (bool Ok, bool Scrollable, double Percent) GetScrollState(IUIAutomationElement element) =>
+        Patterns.GetScrollState(element);
+
+    public (bool Ok, bool Scrollable, double Percent) ScrollVertical(
+        IUIAutomationElement element, ScrollAmount amount) =>
+        Patterns.ScrollVertical(element, amount);
+
+    public (bool Ok, bool Scrollable, double Percent) SetVerticalScrollPercent(
+        IUIAutomationElement element, double percent) =>
+        Patterns.SetVerticalScrollPercent(element, percent);
 
     public UiaElementInfo? DescribeElement(IUIAutomationElement element) =>
         Factory.Describe(element, cached: false);

@@ -201,6 +201,73 @@ internal sealed class UiaPatternOps
         TryWithPattern<IUIAutomationScrollItemPattern>(
             element, UiaService.ScrollItemPatternId, pattern => pattern.ScrollIntoView(), "ScrollItem");
 
+    /// <summary>读取 ScrollPattern 的可滚动状态与垂直百分比；不支持时 Ok=false。</summary>
+    internal (bool Ok, bool Scrollable, double Percent) GetScrollState(IUIAutomationElement element)
+    {
+        lock (_core._sync)
+        {
+            try
+            {
+                if (element.GetCurrentPattern(UiaService.ScrollPatternId) is not IUIAutomationScrollPattern pattern)
+                {
+                    return (false, false, -1);
+                }
+
+                return (true, pattern.CurrentVerticallyScrollable != 0, pattern.CurrentVerticalScrollPercent);
+            }
+            catch (COMException)
+            {
+                return (false, false, -1);
+            }
+        }
+    }
+
+    /// <summary>按 ScrollAmount 垂直滚动；返回滚动后的状态。</summary>
+    internal (bool Ok, bool Scrollable, double Percent) ScrollVertical(
+        IUIAutomationElement element, ScrollAmount amount)
+    {
+        lock (_core._sync)
+        {
+            try
+            {
+                if (element.GetCurrentPattern(UiaService.ScrollPatternId) is not IUIAutomationScrollPattern pattern)
+                {
+                    return (false, false, -1);
+                }
+
+                pattern.Scroll(ScrollAmount.ScrollAmount_NoAmount, amount);
+                return (true, pattern.CurrentVerticallyScrollable != 0, pattern.CurrentVerticalScrollPercent);
+            }
+            catch (COMException)
+            {
+                return (false, false, -1);
+            }
+        }
+    }
+
+    /// <summary>设置垂直滚动百分比；水平保持不动。</summary>
+    internal (bool Ok, bool Scrollable, double Percent) SetVerticalScrollPercent(
+        IUIAutomationElement element, double percent)
+    {
+        lock (_core._sync)
+        {
+            try
+            {
+                if (element.GetCurrentPattern(UiaService.ScrollPatternId) is not IUIAutomationScrollPattern pattern)
+                {
+                    return (false, false, -1);
+                }
+
+                pattern.SetScrollPercent(-1, Math.Clamp(percent, 0, 100));
+                return (true, pattern.CurrentVerticallyScrollable != 0, pattern.CurrentVerticalScrollPercent);
+            }
+            catch (COMException)
+            {
+                return (false, false, -1);
+            }
+        }
+    }
+
     internal (bool Ok, string? Strategy) TryLegacyInvoke(IUIAutomationElement element) =>
         TryWithPattern<IUIAutomationLegacyIAccessiblePattern>(
             element,

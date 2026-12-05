@@ -79,21 +79,57 @@ internal sealed partial class ElementOperations
             int take = Math.Clamp(query.MaxRows, 1, 500);
             List<RowSeed> pageSeeds = seeds.Skip(start).Take(take).ToList();
             int revealed = 0;
+            int totalRowsSeen = totalRows;
             int offscreenCandidates = CountOffscreenRowCandidates(found.Items);
+            bool reveal = string.Equals(query.Reveal, "auto", StringComparison.OrdinalIgnoreCase);
+            bool paged = false;
+            bool pageBeyond = start >= seeds.Count;
+            bool scrollOk = false;
+            bool scrollable = false;
 
-            if (offscreenCandidates > 0 && start + take > seeds.Count)
+            if (!string.Equals(mode, "msaa", StringComparison.OrdinalIgnoreCase) &&
+                (pageBeyond || (start == 0 && seeds.Count < take)))
+            {
+                (scrollOk, scrollable, _) = root.ScrollState();
+
+                if (start == 0 && seeds.Count < take && scrollOk && scrollable)
+                {
+                    pageBeyond = true;
+                }
+            }
+
+            if (!string.Equals(mode, "msaa", StringComparison.OrdinalIgnoreCase) &&
+                pageBeyond && scrollOk && scrollable)
+            {
+                List<RowSeed>? scrolled = TryReadRowsByScrolling(
+                    query, root, hwnd, start, take, warnings,
+                    out int scrolledRevealed, out List<GridCell> scrolledCells);
+
+                if (scrolled is not null)
+                {
+                    pageSeeds = scrolled;
+                    revealed = scrolledRevealed;
+                    cells = scrolledCells;
+                    totalRowsSeen = Math.Max(totalRows, start + pageSeeds.Count);
+                    paged = true;
+                }
+            }
+
+            if (!paged && offscreenCandidates > 0 && start + take > seeds.Count)
             {
                 // provider 只把可视行报告为有 bounds；更后面的行需要滚动才能读取。
-                // 当前实现不会自动滚动，显式告警而不是返回一堆空值。
                 warnings.Add(
                     $"row_select_scroll_required; realized_rows={seeds.Count}, " +
                     $"offscreen_candidates={offscreenCandidates}");
             }
 
-            if (!string.Equals(mode, "msaa", StringComparison.OrdinalIgnoreCase))
+            if (paged && !reveal && pageSeeds.Any(seed => !seed.Row.Readable))
             {
-                bool reveal = string.Equals(query.Reveal, "auto", StringComparison.OrdinalIgnoreCase);
+                warnings.Add("reveal_disabled");
+            }
 
+            if (!paged && !string.Equals(mode, "msaa", StringComparison.OrdinalIgnoreCase))
+            {
                 if (reveal)
                 {
                     List<GridCell> targets = pageSeeds
@@ -110,7 +146,8 @@ internal sealed partial class ElementOperations
                         if (outcome.Cells.Count > 0)
                         {
                             cells.AddRange(outcome.Cells);
-                            seeds = BuildRowSeeds(cells, query, hwnd, out totalRows);
+                            seeds = BuildRowSeeds(cells, query, hwnd, out int rebasedRows);
+                            totalRowsSeen = Math.Max(totalRowsSeen, rebasedRows);
                             pageSeeds = seeds.Skip(start).Take(take).ToList();
                         }
                     }
@@ -131,7 +168,13 @@ internal sealed partial class ElementOperations
 
             if (string.Equals(query.Freshness, "stable", StringComparison.OrdinalIgnoreCase))
             {
-                if (revealed > 0)
+                if (paged)
+                {
+                    // 自动滚动会产生多次视口变化；不能再用最后一页的 cells 做稳定采样。
+                    stable = false;
+                    warnings.Add("stable_skipped_after_autoscroll");
+                }
+                else if (revealed > 0)
                 {
                     // row-select 的值来自临时编辑框，重新读 cells 会把它们丢掉；
                     // 这里明确标记未稳定，而不是返回一组空值。
@@ -145,7 +188,7 @@ internal sealed partial class ElementOperations
                 }
             }
 
-            if (mode == "auto" && totalRows <= 1 && rows.Count <= 1)
+            if (mode == "auto" && totalRowsSeen <= 1 && rows.Count <= 1)
             {
                 PropertyGridView? msaa = TryReadPropertyGridMsaa(query);
 
@@ -155,7 +198,7 @@ internal sealed partial class ElementOperations
                 }
             }
 
-            if (allowClipboard)
+            if (allowClipboard && !paged)
             {
                 rows = FillUnreadableRowsWithClipboard(rows, query, warnings);
 
@@ -164,11 +207,16 @@ internal sealed partial class ElementOperations
                     stable = false;
                 }
             }
+            else if (allowClipboard && paged && rows.Any(row => !row.Readable))
+            {
+                // 自动滚动后早期行的 ref 可能已失效，剪贴板回填会点到错误位置。
+                warnings.Add("clipboard_fill_skipped_after_autoscroll");
+            }
 
             rows = ApplyValueTypes(rows, query.IncludeTypes);
             string snapshotId = _snapshot.EnsureSnapshot();
 
-            if (found.Truncated)
+            if (found.Truncated && !paged)
             {
                 warnings.Add("uia_find_truncated");
             }
@@ -185,7 +233,7 @@ internal sealed partial class ElementOperations
                 rows,
                 rows.Count,
                 start,
-                found.Truncated || start + rows.Count < totalRows,
+                (found.Truncated && !paged) || start + rows.Count < totalRowsSeen,
                 stable,
                 snapshotId,
                 warnings.Count == 0 ? null : warnings);
@@ -356,6 +404,15 @@ internal sealed partial class ElementOperations
     {
         var cells = new List<GridCell>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        int headerBottom = infos
+            .Where(item => item.ControlTypeName is "Header" or "HeaderItem")
+            .Select(item => item.Bottom)
+            .DefaultIfEmpty(0)
+            .Max();
+        var scrollBars = infos
+            .Where(item => item.ControlTypeName == "ScrollBar")
+            .Select(item => (item.Left, item.Top, item.Right, item.Bottom))
+            .ToList();
 
         foreach (UiaElementInfo info in infos.OrderBy(item => item.Top).ThenBy(item => item.Left))
         {
@@ -368,7 +425,32 @@ internal sealed partial class ElementOperations
                 continue;
             }
 
-            if (info.ControlTypeName is "ScrollBar" or "TitleBar" or "MenuBar" or "ToolBar")
+            if (info.ControlTypeName is "ScrollBar" or "TitleBar" or "MenuBar" or "ToolBar"
+                or "Header" or "HeaderItem")
+            {
+                continue;
+            }
+
+            // 列头区域内的 Text/Pane/Custom 是表头文本（如“第一列”），不是属性行。
+            if (headerBottom > 0 &&
+                info.Top < headerBottom &&
+                info.ControlTypeName is "Text" or "Pane" or "Custom")
+            {
+                continue;
+            }
+
+            // 滚动条内部的 Button/Thumb（上一行/下一页等）不属于属性行。
+            if (scrollBars.Any(bar =>
+                    info.Left >= bar.Left - 1 &&
+                    info.Right <= bar.Right + 1 &&
+                    info.Top >= bar.Top - 1 &&
+                    info.Bottom <= bar.Bottom + 1))
+            {
+                continue;
+            }
+
+            // Win32 ListView/PropertyGrid 的列头常以 Pane/Custom 暴露，按类名兜底排除。
+            if (info.ClassName is "SysHeader32" or "SysHeader")
             {
                 continue;
             }
@@ -486,10 +568,10 @@ internal sealed partial class ElementOperations
             {
                 if (labelHandle is not null)
                 {
-                    if (labelHandle.Info.Offscreen)
+                    if (!IsRowPointVisible(labelHandle.Info, targetWindow, root))
                     {
                         labelHandle.ScrollIntoView();
-                        Thread.Sleep(80);
+                        Thread.Sleep(100);
                     }
 
                     if (!labelHandle.RefreshInfo())
@@ -499,6 +581,15 @@ internal sealed partial class ElementOperations
                     }
 
                     info = labelHandle.Info;
+
+                    // 滚动/选中后行位置会变；同步更新原 cell 的几何，避免值单元格
+                    // 与标签单元格因 top 不一致被拆成两行。
+                    int cellIndex = allCells.FindIndex(item => ReferenceEquals(item, cell));
+
+                    if (cellIndex >= 0)
+                    {
+                        allCells[cellIndex] = cell with { Info = info };
+                    }
                 }
 
                 if (string.IsNullOrWhiteSpace(info.Name) ||
@@ -746,6 +837,155 @@ internal sealed partial class ElementOperations
         }
 
         return new RevealOutcome(revealed, added, warnings);
+    }
+
+    /// <summary>
+    /// 从顶部逐页滚动读取网格。用于 provider 只实现可视行、超出区域的行没有 bounds 的情况。
+    /// 每页先读取当前视口，再对缺值行做一次行选中；按行标签去重并保持顺序。
+    /// </summary>
+    private List<RowSeed>? TryReadRowsByScrolling(
+        PropertyGridQuery query, UiaElementHandle root, IntPtr hwnd,
+        int start, int take, List<string> warnings,
+        out int revealed, out List<GridCell> lastCells)
+    {
+        revealed = 0;
+        lastCells = new List<GridCell>();
+        bool revealValues = string.Equals(query.Reveal, "auto", StringComparison.OrdinalIgnoreCase);
+
+        if (!root.ScrollToTop())
+        {
+            return null;
+        }
+
+        var ordered = new List<RowSeed>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        const int maxPages = 160;
+        int pages = 0;
+        bool incomplete = false;
+
+        for (; pages < maxPages; pages++)
+        {
+            UiaFindResult found = root.FindDescendants(
+                null, UiaNameMatch.Exact, null, null,
+                Math.Clamp(query.MaxRows * 40, 2000, 4000), useCache: false);
+
+            List<GridCell> cells = RemoveContainerCells(ReadCells(found.Items, hwnd, query));
+
+            if (cells.Count == 0)
+            {
+                break;
+            }
+
+            lastCells = cells;
+            List<RowSeed> pageSeeds = BuildRowSeeds(cells, query, hwnd, out _);
+
+            List<GridCell> targets = revealValues
+                ? pageSeeds
+                    .Where(seed => string.IsNullOrEmpty(seed.Row.Value))
+                    .Select(seed => seed.Label)
+                    .ToList()
+                : new List<GridCell>();
+
+            if (targets.Count > 0)
+            {
+                RevealOutcome outcome = RevealRowValues(cells, targets, root, hwnd, query);
+                revealed += outcome.Revealed;
+                warnings.AddRange(outcome.Warnings);
+
+                if (outcome.Cells.Count > 0)
+                {
+                    cells.AddRange(outcome.Cells);
+                    pageSeeds = BuildRowSeeds(cells, query, hwnd, out _);
+                }
+            }
+
+            int added = 0;
+
+            foreach (RowSeed seed in pageSeeds)
+            {
+                string key = seed.Row.Name.Trim();
+
+                if (key.Length == 0 || !seen.Add(key))
+                {
+                    continue;
+                }
+
+                ordered.Add(seed);
+                added++;
+            }
+
+            if (ordered.Count >= start + take)
+            {
+                break;
+            }
+
+            if (added == 0 && pages > 0)
+            {
+                break;
+            }
+
+            if (!root.ScrollDown())
+            {
+                break;
+            }
+
+            Thread.Sleep(120);
+        }
+
+        if (pages >= maxPages)
+        {
+            incomplete = true;
+        }
+
+        if (pages > 0)
+        {
+            warnings.Add($"row_select_autoscroll_pages={Math.Min(pages + 1, maxPages)}");
+        }
+
+        if (incomplete)
+        {
+            warnings.Add("row_select_autoscroll_incomplete");
+        }
+
+        if (ordered.Count == 0)
+        {
+            return null;
+        }
+
+        return ordered.Skip(start).Take(take).ToList();
+    }
+
+    /// <summary>行点击点是否落在窗口和网格可见区内；不可见时先 ScrollIntoView。</summary>
+    private static bool IsRowPointVisible(
+        UiaElementInfo info, WindowInfo window, UiaElementHandle? root)
+    {
+        if (info.Offscreen || info.Width <= 0 || info.Height <= 0)
+        {
+            return false;
+        }
+
+        int x = info.Left + Math.Clamp(info.Width / 4, 8, 80);
+        int y = info.Top + Math.Max(1, info.Height) / 2;
+
+        if (x < window.Rect.Left || y < window.Rect.Top ||
+            x >= window.Rect.Right || y >= window.Rect.Bottom)
+        {
+            return false;
+        }
+
+        if (root is not null)
+        {
+            UiaElementInfo viewport = root.Info;
+
+            if (viewport.Width > 0 && viewport.Height > 0 &&
+                (x < viewport.Left || y < viewport.Top ||
+                 x >= viewport.Right || y >= viewport.Bottom))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool IsPointOverWindow(IntPtr hwnd, int x, int y)

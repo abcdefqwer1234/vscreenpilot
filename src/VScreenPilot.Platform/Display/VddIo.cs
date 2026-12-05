@@ -6,11 +6,21 @@ using VScreenPilot.Platform.Interop;
 
 namespace VScreenPilot.Platform.Displays;
 
+/// <summary>VDD IOCTL 的可替换边界；测试可注入卡死/超时实现。</summary>
+internal interface IVddIo
+{
+    int PendingReapers { get; }
+
+    void Attach(VddDevice host);
+
+    bool IoControl(uint code, ReadOnlySpan<byte> input, bool hasOutput, int timeoutMs, out int output);
+}
+
 /// <summary>
 /// VDD 的 IOCTL 细节。所有等待都必须有界：超时后调用方立即返回，
 /// OVERLAPPED 与缓冲区交给后台收尾线程，等驱动真正完成（或句柄关闭）后才释放。
 /// </summary>
-internal sealed class VddIo
+internal sealed class VddIo : IVddIo
 {
     private const int ErrorIoPending = 997;
     private const int ErrorOperationAborted = 995;
@@ -27,7 +37,12 @@ internal sealed class VddIo
     /// <summary>尚未完成的后台收尾数量；仅用于诊断/测试。</summary>
     public int PendingReapers => Volatile.Read(ref _pendingReapers);
 
-    internal bool IoControl(uint code, ReadOnlySpan<byte> input, bool hasOutput, int timeoutMs, out int output)
+    public void Attach(VddDevice host)
+    {
+        // 构造时已经绑定；显式实现只用于满足测试注入口。
+    }
+
+    public bool IoControl(uint code, ReadOnlySpan<byte> input, bool hasOutput, int timeoutMs, out int output)
     {
         output = -1;
         int gateTimeout = Math.Clamp(timeoutMs, 50, 30_000) + 100;

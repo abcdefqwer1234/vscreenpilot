@@ -61,9 +61,15 @@ public sealed class VddDevice : IDisposable
     private int _lastIoMs;
     private int _lastIoError;
     private int _cachedVersion = -1;
-    internal readonly VddIo Io;
+    internal readonly IVddIo Io;
 
     public VddDevice() => Io = new VddIo(this);
+
+    internal VddDevice(IVddIo io)
+    {
+        Io = io;
+        io.Attach(this);
+    }
 
     internal IntPtr CurrentHandle
     {
