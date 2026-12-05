@@ -83,20 +83,21 @@ internal sealed partial class ElementOperations
             int offscreenCandidates = CountOffscreenRowCandidates(found.Items);
             bool reveal = string.Equals(query.Reveal, "auto", StringComparison.OrdinalIgnoreCase);
             bool paged = false;
-            bool pageBeyond = start >= seeds.Count;
             bool scrollOk = false;
             bool scrollable = false;
 
-            if (!string.Equals(mode, "msaa", StringComparison.OrdinalIgnoreCase) &&
-                (pageBeyond || (start == 0 && seeds.Count < take)))
+            if (!string.Equals(mode, "msaa", StringComparison.OrdinalIgnoreCase))
             {
                 (scrollOk, scrollable, _) = root.ScrollState();
-
-                if (start == 0 && seeds.Count < take && scrollOk && scrollable)
-                {
-                    pageBeyond = true;
-                }
             }
+
+            int visibleSeeds = scrollable
+                ? seeds.Count(seed => IsInsideRootViewport(seed.Label.Info, root))
+                : seeds.Count;
+            bool pageBeyond = start >= seeds.Count ||
+                              (start == 0 && seeds.Count < take) ||
+                              (reveal && scrollable &&
+                               (start > 0 || take > Math.Max(1, visibleSeeds)));
 
             if (!string.Equals(mode, "msaa", StringComparison.OrdinalIgnoreCase) &&
                 pageBeyond && scrollOk && scrollable)
@@ -412,7 +413,8 @@ internal sealed partial class ElementOperations
     }
 
     private List<GridCell> ReadCells(
-        IReadOnlyList<UiaElementInfo> infos, IntPtr hwnd, PropertyGridQuery query)
+        IReadOnlyList<UiaElementInfo> infos, IntPtr hwnd, PropertyGridQuery query,
+        bool readValues = true)
     {
         var cells = new List<GridCell>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -428,7 +430,7 @@ internal sealed partial class ElementOperations
 
         foreach (UiaElementInfo info in infos.OrderBy(item => item.Top).ThenBy(item => item.Left))
         {
-            string key = string.IsNullOrEmpty(info.RuntimeId)
+            string key = string.IsNullOrEmpty(info.RuntimeId) || !readValues
                 ? $"{info.ControlType}|{info.Name}|{info.Left},{info.Top},{info.Width},{info.Height}"
                 : info.RuntimeId;
 
@@ -471,17 +473,26 @@ internal sealed partial class ElementOperations
             string source = "none";
             double? confidence = null;
 
-            using UiaElementHandle? handle = string.IsNullOrEmpty(info.RuntimeId)
-                ? null
-                : _state.Uia.FindByRuntimeId(hwnd, info.RuntimeId);
-
-            if (handle is not null)
+            if (!readValues)
             {
-                ValueReadResult read = _values.Read(
-                    handle, hwnd, 8192, backend: NormalizeValueBackend(query.Mode));
-                value = read.Value ?? read.Text;
-                source = read.Source;
-                confidence = read.Confidence;
+                // 仅枚举行标签时跳过逐元素 COM 读取，500 行可快数倍。
+                value = FirstNonEmpty(info.Value, info.Text);
+                source = string.IsNullOrEmpty(value) ? "none" : "uia-property";
+            }
+            else
+            {
+                using UiaElementHandle? handle = string.IsNullOrEmpty(info.RuntimeId)
+                    ? null
+                    : _state.Uia.FindByRuntimeId(hwnd, info.RuntimeId);
+
+                if (handle is not null)
+                {
+                    ValueReadResult read = _values.Read(
+                        handle, hwnd, 8192, backend: NormalizeValueBackend(query.Mode));
+                    value = read.Value ?? read.Text;
+                    source = read.Source;
+                    confidence = read.Confidence;
+                }
             }
 
             cells.Add(new GridCell(info, value, source, confidence, info.Password));
@@ -852,8 +863,8 @@ internal sealed partial class ElementOperations
     }
 
     /// <summary>
-    /// 从顶部逐页滚动读取网格。用于 provider 只实现可视行、超出区域的行没有 bounds 的情况。
-    /// 每页先读取当前视口，再对缺值行做一次行选中；按行标签去重并保持顺序。
+    /// 大网格分页读取：先枚举行标签，再滚动到目标页，只对当前视口做行选中，
+    /// 按行名合并值。避免跨视口复用编辑框/runtime id 导致错值。
     /// </summary>
     private List<RowSeed>? TryReadRowsByScrolling(
         PropertyGridQuery query, UiaElementHandle root, IntPtr hwnd,
@@ -863,75 +874,191 @@ internal sealed partial class ElementOperations
         revealed = 0;
         lastCells = new List<GridCell>();
         bool revealValues = string.Equals(query.Reveal, "auto", StringComparison.OrdinalIgnoreCase);
+        long deadline = Environment.TickCount64 + 90_000;
 
-        if (!root.ScrollToTop())
+        // 1) 只枚举标签，不逐元素读值；500 行也能在数百毫秒内完成。
+        UiaFindResult allFound = root.FindDescendants(
+            null, UiaNameMatch.Exact, null, null,
+            Math.Clamp(query.MaxRows * 8, 2000, 4000), useCache: false);
+        List<GridCell> allCells = RemoveContainerCells(
+            ReadCells(allFound.Items, hwnd, query, readValues: false));
+        List<RowSeed> allRows = BuildRowSeeds(allCells, query, hwnd, out _);
+
+        // provider 只实现可视行时，逐页滚动累计标签（仍不读值）。
+        if (allRows.Count < start + take &&
+            root.ScrollState() is (true, true, _) &&
+            root.ScrollToTop())
+        {
+            var map = new Dictionary<string, RowSeed>(StringComparer.OrdinalIgnoreCase);
+            var order = new List<string>();
+
+            for (int page = 0; page < 40 && Environment.TickCount64 < deadline; page++)
+            {
+                UiaFindResult found = root.FindDescendants(
+                    null, UiaNameMatch.Exact, null, null,
+                    Math.Clamp(query.MaxRows * 8, 2000, 4000), useCache: false);
+                List<GridCell> cells = RemoveContainerCells(
+                    ReadCells(found.Items, hwnd, query, readValues: false));
+                int added = 0;
+
+                foreach (RowSeed seed in BuildRowSeeds(cells, query, hwnd, out _))
+                {
+                    string key = seed.Row.Name.Trim();
+
+                    if (key.Length > 0 && map.TryAdd(key, seed))
+                    {
+                        order.Add(key);
+                        added++;
+                    }
+                }
+
+                if (order.Count >= start + take)
+                {
+                    break;
+                }
+
+                if (added == 0 && page > 0)
+                {
+                    break;
+                }
+
+                if (!root.ScrollDown())
+                {
+                    break;
+                }
+
+                Thread.Sleep(120);
+            }
+
+            if (order.Count > 0)
+            {
+                allRows = order.Select(key => map[key]).ToList();
+            }
+        }
+
+        if (allRows.Count == 0)
         {
             return null;
         }
 
-        var ordered = new List<RowSeed>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        const int maxPages = 160;
+        List<RowSeed> requested = allRows.Skip(start).Take(take).ToList();
+
+        if (!revealValues || requested.Count == 0)
+        {
+            return requested;
+        }
+
+        // 2) 估算可视容量并滚动到目标页附近。
+        List<int> heights = allRows
+            .Select(row => row.Label.Info.Height)
+            .Where(height => height > 0)
+            .OrderBy(height => height)
+            .ToList();
+        int rowHeight = heights.Count > 0 ? heights[heights.Count / 2] : 24;
+        int viewHeight = root.Info.Height > 0 ? root.Info.Height : 600;
+        int visible = Math.Max(1, viewHeight / Math.Max(1, rowHeight) - 1);
+        int scrollableRows = Math.Max(1, allRows.Count - visible);
+        double percent = Math.Clamp(start * 100.0 / scrollableRows, 0, 100);
+
+        if (!root.ScrollToPercent(percent) && !root.ScrollToTop())
+        {
+            return null;
+        }
+
+        Thread.Sleep(150);
+
+        // 3) 逐视口 reveal；按行名合值，不再依赖跨视口 runtime id。
+        var requestedNames = requested
+            .Select(row => row.Row.Name.Trim())
+            .Where(name => name.Length > 0)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var attempted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        const int maxPages = 40;
         int pages = 0;
         bool incomplete = false;
+        int lastSettled = -1;
+        int stalled = 0;
 
-        for (; pages < maxPages; pages++)
+        while (pages < maxPages && Environment.TickCount64 < deadline)
         {
             UiaFindResult found = root.FindDescendants(
                 null, UiaNameMatch.Exact, null, null,
-                Math.Clamp(query.MaxRows * 40, 2000, 4000), useCache: false);
-
-            List<GridCell> cells = RemoveContainerCells(ReadCells(found.Items, hwnd, query));
-
-            if (cells.Count == 0)
-            {
-                break;
-            }
-
+                Math.Clamp(query.MaxRows * 8, 2000, 4000), useCache: false);
+            List<UiaElementInfo> viewportItems = found.Items
+                .Where(item => IsInsideRootViewport(item, root))
+                .ToList();
+            List<GridCell> cells = RemoveContainerCells(
+                ReadCells(viewportItems, hwnd, query));
             lastCells = cells;
             List<RowSeed> pageSeeds = BuildRowSeeds(cells, query, hwnd, out _);
 
-            List<GridCell> targets = revealValues
-                ? pageSeeds
-                    .Where(seed => string.IsNullOrEmpty(seed.Row.Value))
-                    .Select(seed => seed.Label)
-                    .ToList()
-                : new List<GridCell>();
+            foreach (RowSeed seed in pageSeeds)
+            {
+                string name = seed.Row.Name.Trim();
+
+                if (requestedNames.Contains(name) &&
+                    seed.Row.Readable &&
+                    !string.IsNullOrEmpty(seed.Row.Value))
+                {
+                    values[name] = seed.Row.Value!;
+                }
+            }
+
+            List<GridCell> targets = pageSeeds
+                .Where(seed =>
+                {
+                    string name = seed.Row.Name.Trim();
+                    return requestedNames.Contains(name) &&
+                           !values.ContainsKey(name) &&
+                           IsInsideRootViewport(seed.Label.Info, root);
+                })
+                .Select(seed => seed.Label)
+                .ToList();
 
             if (targets.Count > 0)
             {
+                foreach (GridCell target in targets)
+                {
+                    attempted.Add(target.Info.Name.Trim());
+                }
+
                 RevealOutcome outcome = RevealRowValues(cells, targets, root, hwnd, query);
                 revealed += outcome.Revealed;
                 warnings.AddRange(outcome.Warnings);
 
-                if (outcome.Cells.Count > 0)
+                foreach (GridCell cell in outcome.Cells)
                 {
-                    cells.AddRange(outcome.Cells);
-                    pageSeeds = BuildRowSeeds(cells, query, hwnd, out _);
+                    string name = cell.Info.Name.Trim();
+
+                    if (name.Length > 0 && !string.IsNullOrEmpty(cell.Value))
+                    {
+                        values[name] = cell.Value;
+                    }
                 }
             }
 
-            int added = 0;
+            int settled = requested.Count(row =>
+                values.ContainsKey(row.Row.Name.Trim()) ||
+                attempted.Contains(row.Row.Name.Trim()));
 
-            foreach (RowSeed seed in pageSeeds)
-            {
-                string key = seed.Row.Name.Trim();
-
-                if (key.Length == 0 || !seen.Add(key))
-                {
-                    continue;
-                }
-
-                ordered.Add(seed);
-                added++;
-            }
-
-            if (ordered.Count >= start + take)
+            if (settled >= requested.Count)
             {
                 break;
             }
 
-            if (added == 0 && pages > 0)
+            if (settled <= lastSettled)
+            {
+                stalled++;
+            }
+            else
+            {
+                stalled = 0;
+            }
+
+            lastSettled = settled;
+
+            if (stalled >= 2)
             {
                 break;
             }
@@ -941,17 +1068,18 @@ internal sealed partial class ElementOperations
                 break;
             }
 
-            Thread.Sleep(120);
+            Thread.Sleep(150);
+            pages++;
         }
 
-        if (pages >= maxPages)
+        if (pages >= maxPages || Environment.TickCount64 >= deadline)
         {
             incomplete = true;
         }
 
         if (pages > 0)
         {
-            warnings.Add($"row_select_autoscroll_pages={Math.Min(pages + 1, maxPages)}");
+            warnings.Add($"row_select_autoscroll_pages={pages + 1}");
         }
 
         if (incomplete)
@@ -959,12 +1087,41 @@ internal sealed partial class ElementOperations
             warnings.Add("row_select_autoscroll_incomplete");
         }
 
-        if (ordered.Count == 0)
+        // 4) 合并值；未拿到的行保留标签并标记不可读。
+        var result = new List<RowSeed>(requested.Count);
+        int missing = 0;
+
+        foreach (RowSeed seed in requested)
         {
-            return null;
+            string name = seed.Row.Name.Trim();
+
+            if (values.TryGetValue(name, out string? value))
+            {
+                result.Add(seed with
+                {
+                    Row = seed.Row with
+                    {
+                        Value = value,
+                        Raw = $"{seed.Row.Name}\t{value}",
+                        Source = "row-select",
+                        Readable = true,
+                        UnreadableReason = null,
+                    },
+                });
+            }
+            else
+            {
+                result.Add(seed);
+                missing++;
+            }
         }
 
-        return ordered.Skip(start).Take(take).ToList();
+        if (missing > 0)
+        {
+            warnings.Add($"row_select_reveal_partial; missing={missing}");
+        }
+
+        return result;
     }
 
     /// <summary>行点击点是否落在网格根可见区内；用于只 reveal 当前视口行。</summary>

@@ -151,6 +151,11 @@ internal sealed class UiaElementHandle : IDisposable
         return stepOk;
     }
 
+    /// <summary>按百分比设置垂直滚动位置；用于跳到大网格的目标行附近。</summary>
+    public bool ScrollToPercent(double percent) =>
+        Dispatch(service => service.SetVerticalScrollPercent(
+            Element, Math.Clamp(percent, 0, 100)).Ok);
+
     /// <summary>滚动后重新读取几何/可见状态，避免继续使用旧的 offscreen 信息。</summary>
     public bool RefreshInfo()
     {

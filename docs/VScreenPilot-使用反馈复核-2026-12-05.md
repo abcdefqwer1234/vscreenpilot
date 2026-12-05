@@ -168,8 +168,8 @@ CCW 的“属性”面板结构：`PropertyGrid` 是一个 `Table`，每个属�
 
 | 项 | 结果 | 证据 |
 | --- | --- | --- |
-| `read_property_grid` 500 行（`reveal=never`） | **通过** | `reveal-grid --rows=500`：`row_count=500`、`truncated=false`、Prop1…Prop500 无缺失；本机 38.6～94.5s（取决于 UIA 是否一次实现全部行）；`row_start=480` 返回 Prop481…Prop500 |
-| `read_property_grid` 跨视口 `reveal=auto` | **安全降级** | 只 reveal 当前可视区（约 20 行），值全部正确；超出部分返回 `row_select_reveal_limited; visible=20, requested=120`，不再产生错值；更大网格用 `reveal=never` + 手动滚动/小页 |
+| `read_property_grid` 500 行（`reveal=never`） | **通过** | `reveal-grid --rows=500`：`row_count=500`、`truncated=false`、Prop1…Prop500 无缺失；优化后本机 22s（首次/虚拟化时约 95s）；`row_start=480` 返回 Prop481…Prop500 |
+| `read_property_grid` 跨视口 `reveal=auto` | **通过（部分遮挡）** | `auto40` 40/40 值正确；`auto120` 102/120（`row_select_occluded=13`，返回 `row_select_reveal_partial`）；`row_start=120/480` 各 20/20；不再按 runtime id 拼接错值 |
 | DPI 矩阵 100/125/150/175/200% | **通过** | DPI 96/120/144/168/192；Submit 按钮 bounds 随缩放变化；bounds 中心 `click(channel=input)` 均命中 `Submit`，`verified=true`，点击回执文件生成；结束后恢复 175% |
 | `IVddIo` 测试缝 | **通过** | 注入卡死 IOCTL：调用有界返回、`IsFaulted=true`、`LastIoError=258`；故障后 `Update` 不再发起 IOCTL；2 个单测通过 |
 | VDD 43 错误边界 | **通过** | 43 状态下 `ensure_display` 630ms 返回 `E_VDD_DEVICE`；`--recover-display` 恢复 `OK`；恢复后单次冷启动通过 |
@@ -186,7 +186,7 @@ CCW 的“属性”面板结构：`PropertyGrid` 是一个 `Table`，每个属�
 | CCW 12 行 Custom 属性网格 | Add Device 对话框已可通过 UIA 选择设备、`Alt+S` 触发“选择”、点击 `AddToProjectButton` 并关闭；项目文件夹生成，但主项目树/属性网格未在释放前返回，12 行仍未验证 |
 | Windows 11 打包版 Notepad `place=true`（混合 DPI + VDD） | 175% + VDD 仍返回 `E_TARGET_OFFSCREEN`；100% 通过。已验证 `place=false` + `ensure_on_display(mode=move)` 可归位到 VDD（`on_display=true`、`moved=true`） |
 | VS-015 坐标偏移根因 | DPI 矩阵已验证“UIA bounds → 输入点击”在 100%～200% 均命中；剩余风险是自绘控件/列分隔线，已用 `at=label/value` 与 `click_ref` 兜底 |
-| `read_property_grid` 跨视口取值 | `reveal=auto` 只保证当前可视区（约 20 行）；超出返回 `row_select_reveal_limited`，需滚动网格或按小页调用；500 行标签可用 `reveal=never` |
+| `read_property_grid` 跨视口取值 | `reveal=auto` 已能滚动到 `row_start` 并逐视口 reveal；遮挡行可能 `row_select_reveal_partial`（auto120 102/120），非滚动网格仍返回 `reveal_limited`；500 行标签用 `reveal=never` 约 22s |
 
 ---
 
