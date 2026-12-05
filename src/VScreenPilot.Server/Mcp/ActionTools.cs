@@ -586,65 +586,65 @@ internal sealed class ActionTools
         switch (node)
         {
             case JsonObject obj:
-            {
-                var result = new JsonObject();
-
-                foreach ((string key, JsonNode? value) in obj.ToArray())
                 {
-                    result[key] = ResolveNode(value?.DeepClone(), variables)?.DeepClone();
-                }
+                    var result = new JsonObject();
 
-                return result;
-            }
-            case JsonArray array:
-            {
-                var result = new JsonArray();
-
-                foreach (JsonNode? item in array)
-                {
-                    result.Add(ResolveNode(item?.DeepClone(), variables)?.DeepClone());
-                }
-
-                return result;
-            }
-            case JsonValue value when value.TryGetValue(out string? text) && text is not null:
-            {
-                System.Text.RegularExpressions.Match exact = VariablePattern.Match(text);
-
-                if (exact.Success && exact.Length == text.Length)
-                {
-                    string path = exact.Groups[1].Value.Trim();
-                    JsonNode? found = LookupVariable(path, variables);
-
-                    if (found is null)
+                    foreach ((string key, JsonNode? value) in obj.ToArray())
                     {
-                        throw new ToolException(
-                            "E_INVALID_ARG",
-                            $"run_actions 变量未定义: {path}",
-                            new JsonObject { ["variable"] = path },
-                            retryable: false,
-                            hint: "先用 as/collect 产出变量，再在后续步骤的 args 中引用",
-                            stage: "validate");
+                        result[key] = ResolveNode(value?.DeepClone(), variables)?.DeepClone();
                     }
 
-                    return found.DeepClone();
+                    return result;
                 }
-
-                if (!VariablePattern.IsMatch(text))
+            case JsonArray array:
                 {
-                    return value;
+                    var result = new JsonArray();
+
+                    foreach (JsonNode? item in array)
+                    {
+                        result.Add(ResolveNode(item?.DeepClone(), variables)?.DeepClone());
+                    }
+
+                    return result;
                 }
-
-                string replaced = VariablePattern.Replace(text, match =>
+            case JsonValue value when value.TryGetValue(out string? text) && text is not null:
                 {
-                    JsonNode? found = LookupVariable(match.Groups[1].Value.Trim(), variables);
-                    return found is JsonValue scalar && scalar.TryGetValue(out string? scalarText)
-                        ? scalarText
-                        : found?.ToJsonString() ?? match.Value;
-                });
+                    System.Text.RegularExpressions.Match exact = VariablePattern.Match(text);
 
-                return JsonValue.Create(replaced);
-            }
+                    if (exact.Success && exact.Length == text.Length)
+                    {
+                        string path = exact.Groups[1].Value.Trim();
+                        JsonNode? found = LookupVariable(path, variables);
+
+                        if (found is null)
+                        {
+                            throw new ToolException(
+                                "E_INVALID_ARG",
+                                $"run_actions 变量未定义: {path}",
+                                new JsonObject { ["variable"] = path },
+                                retryable: false,
+                                hint: "先用 as/collect 产出变量，再在后续步骤的 args 中引用",
+                                stage: "validate");
+                        }
+
+                        return found.DeepClone();
+                    }
+
+                    if (!VariablePattern.IsMatch(text))
+                    {
+                        return value;
+                    }
+
+                    string replaced = VariablePattern.Replace(text, match =>
+                    {
+                        JsonNode? found = LookupVariable(match.Groups[1].Value.Trim(), variables);
+                        return found is JsonValue scalar && scalar.TryGetValue(out string? scalarText)
+                            ? scalarText
+                            : found?.ToJsonString() ?? match.Value;
+                    });
+
+                    return JsonValue.Create(replaced);
+                }
             default:
                 return node;
         }

@@ -26,7 +26,7 @@ await client.start();
 
 const list = await client.request('tools/list', {});
 const tools = list.result?.tools ?? [];
-check('工具数量为 40', tools.length === 40, String(tools.length));
+check('工具数量为 41', tools.length === 41, String(tools.length));
 
 const names = tools.map((tool) => tool.name);
 const sorted = [...names].sort((a, b) => a.localeCompare(b, 'en'));

@@ -521,7 +521,8 @@ internal sealed class ScreenTextService : IDisposable
     public void Dispose() => _paddle.Dispose();
 
     private static string NormalizeOcr(string value)
-    {        var builder = new System.Text.StringBuilder(value.Length);
+    {
+        var builder = new System.Text.StringBuilder(value.Length);
 
         foreach (char ch in value)
         {

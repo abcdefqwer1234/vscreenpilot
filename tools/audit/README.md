@@ -13,7 +13,7 @@
 | `vsp_client.py` | 极简 MCP stdio 客户端，供审计脚本复用 |
 | `bench_*.py` | 协议、GUI、性能、稳定性、并发、UIA 压测、热插拔、回归等专项审计 |
 | `ppt/` | PowerPoint 场景专项脚本与 oracle |
-| `baseline/` | 工具/CLI/错误码/协议历史基线；`0.4.0` 是当前 schema 基线 |
+| `baseline/` | 工具/CLI/错误码/协议历史基线；`0.5.0` 是当前 schema 基线，`0.4.0` 保留已发布历史 |
 | `targets/ClickProbe/` | 点击/窗口/稳定性审计使用的 WinForms 目标程序 |
 | `fixtures/` | `arch_metrics.py --selftest` 的 golden 源码，**不是死代码** |
 | `results/` | 本地/自托管 runner 输出，已 gitignore |
