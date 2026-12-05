@@ -39,7 +39,7 @@
 - `--recover-display` 改为异步读取 `pnputil` 输出，避免输出管道填满导致 `WaitForExit` 超时失效。
 - broker 默认只接受与自身同路径的 `VScreenPilot.exe`；`dotnet` 宿主需 `VSP_BROKER_ALLOW_DOTNET=1`。
 - elevated broker 管道使用 Medium mandatory label 创建；Medium 主 daemon 可以连接 High broker，不再因完整性标签报 `Access to the path is denied`。真实 `Setup.exe → CommonInstall.exe` 安装器已通过 Medium→High broker 启动、读树和点击。
-- 放置前先还原最小化窗口（`IsIconic`），并在首次 `ensure_on_display` 失败后延迟 800ms 再试一次；Windows 11 打包版 Notepad 在 175% + VDD 下 `place=true` 现可通过（返回 `placement_fallback=ensure_on_display`）。
+- 已知限制：Windows 11 打包版 Notepad 的 `launch_or_place_app(place=true)` 在 175% 主屏 + VDD 下仍可能返回 `E_TARGET_OFFSCREEN`；强制还原最小化窗口再放置曾观察到 VDD 43，建议使用 `place=false` + `ensure_on_display`。
 - 正常 EOF/空闲退出也启动 6 秒 exit watchdog；窗口归位与 UIA/COM 释放移入 3 秒清理预算。
 - `snapshot` 在 UIPI 下 root 为空时合成 root-only 树，仍返回截图并标记 `blocked_reason=uipi`。
 - 非最大化放置不再要求窗口左上角精确等于工作区原点，避免误报 `E_TARGET_OFFSCREEN`。

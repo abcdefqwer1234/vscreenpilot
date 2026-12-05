@@ -565,16 +565,7 @@ internal sealed class AppLaunchOps
 
                 // 打包版应用/启动期会拒绝第一次放置；稍后重试一次“归位”通常能成功。
                 // 只有同完整性目标才尝试，避免把 UIPI 失败伪装成成功。
-                bool moved = !higher && TryMoveWindowOnDisplay(s.Display, s.Window);
-
-                if (!moved && !higher)
-                {
-                    // Windows 11 打包版应用启动期可能仍在恢复自己的布局；延迟再试一次。
-                    Thread.Sleep(800);
-                    moved = TryMoveWindowOnDisplay(s.Display, s.Window);
-                }
-
-                if (moved)
+                if (!higher && TryMoveWindowOnDisplay(s.Display, s.Window))
                 {
                     s.Placed = true;
                     s.PlacementError = null;
@@ -692,11 +683,11 @@ internal sealed class AppLaunchOps
 
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            if (NativeMethods.IsIconic(window.Hwnd) || NativeMethods.IsZoomed(window.Hwnd))
+            if (NativeMethods.IsZoomed(window.Hwnd))
             {
-                // 最小化/最大化窗口先还原，否则 SetWindowPos 的尺寸/位置可能被窗口状态覆盖。
+                // 最大化窗口先还原，否则 SetWindowPos 的尺寸/位置可能被窗口状态覆盖。
                 NativeMethods.ShowWindow(window.Hwnd, NativeMethods.SwRestore);
-                Thread.Sleep(80);
+                Thread.Sleep(60);
             }
 
             (int Left, int Top, int Width, int Height) visible =

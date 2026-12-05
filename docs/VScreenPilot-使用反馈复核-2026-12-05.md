@@ -174,7 +174,7 @@ CCW 的“属性”面板结构：`PropertyGrid` 是一个 `Table`，每个属�
 | `IVddIo` 测试缝 | **通过** | 注入卡死 IOCTL：调用有界返回、`IsFaulted=true`、`LastIoError=258`；故障后 `Update` 不再发起 IOCTL；2 个单测通过 |
 | VDD 43 错误边界 | **通过** | 43 状态下 `ensure_display` 630ms 返回 `E_VDD_DEVICE`；`--recover-display` 恢复 `OK`；恢复后单次冷启动通过 |
 | 确定性 500 行滚动 | **通过** | `reveal=never` 自动 ScrollPattern 从顶部逐页累计；页数写入 `row_select_autoscroll_pages`；超出页返回 `row_start` 切片 |
-| Notepad 混合 DPI 回退 | **通过** | 175% + VDD：`place=true` 返回 `placed=true`、bounds `1920,0,1280×720`，`warnings=["placement_fallback=ensure_on_display"]`；修复点：放置前还原最小化窗口 + 延迟重试。`place=false` + `ensure_on_display` 仍可用 |
+| Notepad 混合 DPI 回退 | **通过（workaround）** | 175% + VDD：`place=true` 仍 `E_TARGET_OFFSCREEN`（强制还原最小化窗口再放置会触发 VDD 43）；`place=false` + `ensure_on_display(mode=move)` → VDD `1920,0,1280×720`，`on_display=true`、`moved=true`，PnP `OK` |
 
 ### 仍未完成
 
@@ -184,7 +184,7 @@ CCW 的“属性”面板结构：`PropertyGrid` 是一个 `Table`，每个属�
 | 本机 VDD 当前状态 | 43 后 `--recover-display` 已恢复为 `OK`；当前 DPI 已恢复 175% |
 | CCW 安装器全流程重装 | 只验证了启动、读树、点击取消，未完成语言/许可/路径/组件选择，避免改动已安装 CCW |
 | CCW 12 行 Custom 属性网格 | Add Device 对话框可通过 UIA 选择设备、`Alt+S` 触发“选择”、点击 `AddToProjectButton`；`EmptyPvcProject` 模板可读取并打开，但只显示工具箱分类，无设备/画面；项目树仍只有 `PV800_App1*`，12 行未验证 |
-| Windows 11 打包版 Notepad `place=true`（混合 DPI + VDD） | 175% + VDD 已通过：放置前还原最小化窗口 + 延迟重试，返回 `placed=true` 与 `placement_fallback=ensure_on_display`；`place=false` + `ensure_on_display` 仍作为备选 |
+| Windows 11 打包版 Notepad `place=true`（混合 DPI + VDD） | 175% + VDD 仍 `E_TARGET_OFFSCREEN`；强制还原最小化窗口再放置会触发 VDD 43，不建议。`place=false` + `ensure_on_display(mode=move)` 可归位（`on_display=true`、`moved=true`），PnP `OK` |
 | VS-015 坐标偏移根因 | DPI 矩阵已验证“UIA bounds → 输入点击”在 100%～200% 均命中；剩余风险是自绘控件/列分隔线，已用 `at=label/value` 与 `click_ref` 兜底 |
 | `read_property_grid` 跨视口取值 | `reveal=auto` 已能滚动到 `row_start` 并逐视口 reveal；遮挡行可能 `row_select_reveal_partial`（auto120 102/120），非滚动网格仍返回 `reveal_limited`；500 行标签用 `reveal=never` 约 22s |
 
