@@ -10,4 +10,5 @@ public sealed record ElementTextView(
     [property: JsonPropertyName("text")] string Text,
     [property: JsonPropertyName("length")] int Length,
     [property: JsonPropertyName("truncated")] bool Truncated,
-    [property: JsonPropertyName("refreshed")] bool Refreshed);
+    [property: JsonPropertyName("refreshed")] bool Refreshed,
+    [property: JsonPropertyName("source")] string Source = "uia");

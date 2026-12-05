@@ -93,6 +93,16 @@ internal static class ElementPresenter
             OutsideSnapshot = outsideSnapshot,
         };
 
+    public static FindElementItemView ToFindItem(
+        UiaElementInfo info, string reference, long? hwnd, bool outsideSnapshot,
+        string? value, string? source, bool? readable) =>
+        ToFindItem(info, reference, hwnd, outsideSnapshot) with
+        {
+            Value = value ?? ToFindItem(info, reference).Value,
+            Source = source,
+            Readable = readable,
+        };
+
     public static JsonObject ToCompactJson(UiaElementInfo info)
     {
         var json = new JsonObject

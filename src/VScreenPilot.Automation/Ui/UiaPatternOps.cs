@@ -251,6 +251,246 @@ internal sealed class UiaPatternOps
         }
     }
 
+    /// <summary>读取 Toggle/Selection/Expand 状态与当前可用的 UIA 模式。</summary>
+    public UiaElementObservation Observe(IUIAutomationElement element)
+    {
+        lock (_core._sync)
+        {
+            bool? toggle = null;
+            bool? selected = null;
+            bool? expanded = null;
+            string? expandedState = null;
+            var patterns = new List<string>();
+
+            object? pattern = null;
+
+            try
+            {
+                pattern = GetPatternOrNull(element, UiaService.TogglePatternId);
+
+                if (pattern is IUIAutomationTogglePattern togglePattern)
+                {
+                    patterns.Add("Toggle");
+                    toggle = togglePattern.CurrentToggleState switch
+                    {
+                        ToggleState.ToggleState_On => true,
+                        ToggleState.ToggleState_Off => false,
+                        _ => null,
+                    };
+                }
+            }
+            catch (COMException)
+            {
+                // provider 不支持该模式。
+            }
+            finally
+            {
+                UiaElementFactoryOps.ReleaseElement(pattern);
+            }
+
+            try
+            {
+                pattern = GetPatternOrNull(element, UiaService.SelectionItemPatternId);
+
+                if (pattern is IUIAutomationSelectionItemPattern selection)
+                {
+                    patterns.Add("SelectionItem");
+                    selected = selection.CurrentIsSelected != 0;
+                }
+            }
+            catch (COMException)
+            {
+            }
+            finally
+            {
+                UiaElementFactoryOps.ReleaseElement(pattern);
+            }
+
+            try
+            {
+                pattern = GetPatternOrNull(element, UiaService.ExpandCollapsePatternId);
+
+                if (pattern is IUIAutomationExpandCollapsePattern expand)
+                {
+                    patterns.Add("ExpandCollapse");
+                    expandedState = expand.CurrentExpandCollapseState.ToString();
+                    expanded = expand.CurrentExpandCollapseState switch
+                    {
+                        ExpandCollapseState.ExpandCollapseState_Expanded => true,
+                        ExpandCollapseState.ExpandCollapseState_Collapsed => false,
+                        _ => null,
+                    };
+                }
+            }
+            catch (COMException)
+            {
+            }
+            finally
+            {
+                UiaElementFactoryOps.ReleaseElement(pattern);
+            }
+
+            foreach ((int id, string name) in PatternNames)
+            {
+                if (patterns.Contains(name, StringComparer.Ordinal))
+                {
+                    continue;
+                }
+
+                object? probe = null;
+
+                try
+                {
+                    probe = GetPatternOrNull(element, id);
+
+                    if (probe is not null)
+                    {
+                        patterns.Add(name);
+                    }
+                }
+                catch (COMException)
+                {
+                }
+                finally
+                {
+                    UiaElementFactoryOps.ReleaseElement(probe);
+                }
+            }
+
+            bool? valueReadOnly = null;
+
+            try
+            {
+                pattern = GetPatternOrNull(element, UiaService.ValuePatternId);
+
+                if (pattern is IUIAutomationValuePattern valuePattern)
+                {
+                    valueReadOnly = valuePattern.CurrentIsReadOnly != 0;
+                }
+            }
+            catch (COMException)
+            {
+            }
+            finally
+            {
+                UiaElementFactoryOps.ReleaseElement(pattern);
+            }
+
+            return new UiaElementObservation(
+                toggle, selected, expanded, expandedState, patterns, valueReadOnly);
+        }
+    }
+
+    /// <summary>读取 LegacyIAccessiblePattern 的 value/name/description/help/role/state。</summary>
+    public UiaLegacyReadResult ReadLegacy(IUIAutomationElement element)
+    {
+        lock (_core._sync)
+        {
+            object? pattern = null;
+
+            try
+            {
+                pattern = GetPatternOrNull(element, UiaService.LegacyIAccessiblePatternId);
+
+                if (pattern is not IUIAutomationLegacyIAccessiblePattern legacy)
+                {
+                    return new UiaLegacyReadResult(null, null, null, null, null, null);
+                }
+
+                return new UiaLegacyReadResult(
+                    EmptyToNull(SafeRead(() => legacy.CurrentValue)),
+                    EmptyToNull(SafeRead(() => legacy.CurrentName)),
+                    EmptyToNull(SafeRead(() => legacy.CurrentDescription)),
+                    EmptyToNull(SafeRead(() => legacy.CurrentHelp)),
+                    SafeReadUInt(() => legacy.CurrentRole),
+                    SafeReadUInt(() => legacy.CurrentState));
+            }
+            catch (COMException)
+            {
+                return new UiaLegacyReadResult(null, null, null, null, null, null);
+            }
+            finally
+            {
+                UiaElementFactoryOps.ReleaseElement(pattern);
+            }
+        }
+    }
+
+    /// <summary>读取 UIA 字符串属性；属性不存在时返回 null。</summary>
+    public string? ReadStringProperty(IUIAutomationElement element, int propertyId)
+    {
+        lock (_core._sync)
+        {
+            try
+            {
+                object value = element.GetCurrentPropertyValue(propertyId);
+                return value switch
+                {
+                    null => null,
+                    string text => string.IsNullOrEmpty(text) ? null : text,
+                    _ => string.IsNullOrEmpty(value.ToString()) ? null : value.ToString(),
+                };
+            }
+            catch (Exception exception) when (
+                exception is COMException or ArgumentException or InvalidOperationException)
+            {
+                return null;
+            }
+        }
+    }
+
+    private object? GetPatternOrNull(IUIAutomationElement element, int patternId)
+    {
+        try
+        {
+            return element.GetCurrentPattern(patternId);
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+        catch (InvalidCastException)
+        {
+            return null;
+        }
+    }
+
+    private static string? SafeRead(Func<string?> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+    }
+
+    private static uint? SafeReadUInt(Func<uint> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+    }
+
+    private static string? EmptyToNull(string? value) =>
+        string.IsNullOrEmpty(value) ? null : value;
+
+    private static readonly (int Id, string Name)[] PatternNames =
+    {
+        (UiaService.InvokePatternId, "Invoke"),
+        (UiaService.ValuePatternId, "Value"),
+        (UiaService.TextPatternId, "Text"),
+        (UiaService.ScrollItemPatternId, "ScrollItem"),
+        (UiaService.LegacyIAccessiblePatternId, "LegacyIAccessible"),
+    };
+
     /// <summary>通过 ValuePattern 写值；Failure 非空表示写值调用本身失败。</summary>
     public UiaSetValueResult TrySetValue(IUIAutomationElement element, string value)
     {

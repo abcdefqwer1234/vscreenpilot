@@ -14,18 +14,20 @@ internal sealed class UiaFindCollector
     private readonly UiaNameMatch _nameMatch;
     private readonly int _maxResults;
     private readonly int _budgetMs;
+    private readonly bool _useCache;
     private readonly List<UiaElementInfo> _usable = new();
     private readonly List<UiaElementInfo> _hidden = new();
 
     public UiaFindCollector(
         UiaService core, string? name, UiaNameMatch nameMatch, int maxResults,
-        int budgetMs = DefaultBudgetMs)
+        int budgetMs = DefaultBudgetMs, bool useCache = true)
     {
         _core = core;
         _name = name;
         _nameMatch = nameMatch;
         _maxResults = maxResults;
         _budgetMs = Math.Max(1, budgetMs);
+        _useCache = useCache;
     }
 
     public UiaFindResult Collect(IUIAutomationElementArray all)
@@ -71,7 +73,7 @@ internal sealed class UiaFindCollector
 
         try
         {
-            UiaElementInfo? info = _core.Factory.Describe(element, cached: true);
+            UiaElementInfo? info = _core.Factory.Describe(element, cached: _useCache);
 
             if (info is null || !_core.Conditions.MatchesName(info.Name, _name, _nameMatch))
             {

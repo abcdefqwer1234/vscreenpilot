@@ -10,7 +10,7 @@ namespace VScreenPilot.Perception;
 internal readonly record struct OcrBitmap(byte[] Bgra, int Width, int Height);
 
 internal sealed record ScreenTextLine(
-    string Text, int Left, int Top, int Width, int Height);
+    string Text, int Left, int Top, int Width, int Height, double? Confidence = null);
 
 /// <summary>
 /// Windows 自带 OCR（Windows.Media.Ocr）。用于画布型应用（PowerPoint/图表/游戏）。
@@ -35,7 +35,8 @@ internal sealed class OcrService
         string textHint,
         CancellationToken cancellationToken,
         out string engine,
-        out string language)
+        out string language,
+        string joiner = "space")
     {
         byte[] bgra = input.Bgra;
         int width = input.Width;
@@ -76,7 +77,7 @@ internal sealed class OcrService
 
             foreach (OcrWord word in line.Words)
             {
-                if (text.Length > 0)
+                if (text.Length > 0 && ShouldJoin(language, joiner))
                 {
                     text.Append(' ');
                 }
@@ -177,6 +178,22 @@ internal sealed class OcrService
             language = string.Empty;
             return false;
         }
+    }
+
+    private static bool ShouldJoin(string language, string joiner)
+    {
+        if (string.Equals(joiner, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (string.Equals(joiner, "auto", StringComparison.OrdinalIgnoreCase) &&
+            language.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private static bool IsAsciiOnly(string value)

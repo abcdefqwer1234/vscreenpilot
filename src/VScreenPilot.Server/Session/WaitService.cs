@@ -5,6 +5,8 @@ using System.Text.Json.Nodes;
 using VScreenPilot.Apps;
 using VScreenPilot.Json;
 using VScreenPilot.Platform.Displays;
+using VScreenPilot.Interop;
+using VScreenPilot.Ui;
 using VScreenPilot.Uia;
 using VScreenPilot.Views;
 using static VScreenPilot.Json.JsonArgReader;
@@ -29,7 +31,8 @@ internal sealed record WaitAppContext(
     Func<int?, TrackedApp?> FindApp,
     Func<List<TrackedApp>> OwnedAppsSnapshot,
     Func<HashSet<int>> TrackedPids,
-    UiaHost Uia);
+    UiaHost Uia,
+    Func<string, ElementRefEntry?> ResolveRef);
 
 internal sealed record WaitFrameContext(
     Func<JsonElement, int, int, int, int, FrameSnapshot?> ResolveBaselineFrame,
@@ -43,6 +46,7 @@ internal sealed class WaitService
     private readonly WaitSessionContext _session;
     private readonly WaitAppContext _apps;
     private readonly WaitFrameContext _frames;
+    private readonly ElementValueReader _values;
 
     public WaitService(WaitDisplayContext display, WaitSessionContext session, WaitAppContext apps, WaitFrameContext frames)
     {
@@ -50,6 +54,7 @@ internal sealed class WaitService
         _session = session;
         _apps = apps;
         _frames = frames;
+        _values = new ElementValueReader(apps.Uia);
     }
 
     public WaitForView Wait(
@@ -149,9 +154,13 @@ internal sealed class WaitService
             "text" => EvaluateText(condition, display!, clipOutOfBounds),
             "color" => EvaluateColor(condition, display!, clipOutOfBounds),
             "window" => EvaluateWindow(condition),
+            "ready" => EvaluateReady(condition),
             "process" => EvaluateProcess(condition),
             "pixel_diff" => EvaluatePixelDiff(condition, display!, clipOutOfBounds),
             "visual" => EvaluateVisual(condition),
+            "ui_idle" => EvaluateUiIdle(condition),
+            "element_stable" => EvaluateElementStable(condition),
+            "element_value" => EvaluateElementValue(condition),
             _ => throw new ToolException("E_INVALID_ARG", $"未知 wait_for 条件类型: {type}"),
         };
     }
@@ -288,6 +297,349 @@ internal sealed class WaitService
         info.Top >= bounds.Y + bounds.Height;
 
     private readonly record struct TextBounds(int X, int Y, int Width, int Height);
+
+    private JsonObject EvaluateUiIdle(JsonElement condition)
+    {
+        TrackedApp? app = FindAppForCondition(condition, out IntPtr target);
+
+        if (app is null || target == IntPtr.Zero)
+        {
+            return new JsonObject { ["satisfied"] = false, ["reason"] = "no_target_window" };
+        }
+
+        if (!NativeMethods.IsWindowVisible(target))
+        {
+            return new JsonObject { ["satisfied"] = false, ["reason"] = "window_invisible" };
+        }
+
+        bool responsive = WindowManager.IsWindowResponsive(target);
+
+        if (GetBool(condition, "require_responsive", false) && !responsive)
+        {
+            return new JsonObject { ["satisfied"] = false, ["reason"] = "window_hung" };
+        }
+
+        int quietMs = Math.Clamp(GetInt(condition, "quiet_ms", 500), 0, 2000);
+        (int Left, int Top, int Width, int Height) first = WindowManager.GetVisibleBounds(target);
+        Thread.Sleep(quietMs);
+        (int Left, int Top, int Width, int Height) second = WindowManager.GetVisibleBounds(target);
+
+        return new JsonObject
+        {
+            ["satisfied"] = first == second,
+            ["reason"] = first == second ? null : "bounds_changed",
+            ["responsive"] = responsive,
+        };
+    }
+
+    private TrackedApp? FindAppForCondition(JsonElement condition, out IntPtr target)
+    {
+        long? hwnd = OptionalNullableLong(condition, "hwnd");
+
+        if (hwnd is > 0)
+        {
+            var requested = new IntPtr(hwnd.Value);
+
+            foreach (TrackedApp app in _apps.OwnedAppsSnapshot())
+            {
+                if (app.Hwnd == requested)
+                {
+                    target = requested;
+                    return app;
+                }
+
+                if (app.FindWindow(requested) is not null)
+                {
+                    target = requested;
+                    return app;
+                }
+            }
+
+            target = IntPtr.Zero;
+            return null;
+        }
+
+        int? pid = GetInt(condition, "pid", -1) is var requestedPid && requestedPid >= 0
+            ? requestedPid
+            : null;
+        TrackedApp? found = _apps.FindApp(pid);
+        target = found?.Hwnd ?? IntPtr.Zero;
+        return found;
+    }
+
+    private JsonObject EvaluateElementStable(JsonElement condition)
+    {
+        string? reference = GetString(condition, "ref");
+
+        if (!string.IsNullOrWhiteSpace(reference))
+        {
+            return EvaluateElementStableByRef(reference, condition);
+        }
+
+        UiaElementInfo? first = FindConditionElement(condition, out TrackedApp? app);
+
+        if (first is null || app is null)
+        {
+            return new JsonObject { ["satisfied"] = false, ["reason"] = "no_matching_element" };
+        }
+
+        int quietMs = Math.Clamp(GetInt(condition, "quiet_ms", 300), 0, 2000);
+        Thread.Sleep(quietMs);
+        UiaElementInfo? second = FindConditionElement(condition, out _);
+
+        if (second is null)
+        {
+            return new JsonObject { ["satisfied"] = false, ["reason"] = "element_disappeared" };
+        }
+
+        bool stable = first.Name == second.Name &&
+                      first.Value == second.Value &&
+                      first.Left == second.Left &&
+                      first.Top == second.Top &&
+                      first.Width == second.Width &&
+                      first.Height == second.Height &&
+                      first.Enabled == second.Enabled;
+
+        return new JsonObject
+        {
+            ["satisfied"] = stable,
+            ["stable"] = stable,
+            ["reason"] = stable ? null : "element_changed",
+            ["element"] = ElementPresenter.ToCompactJson(second),
+        };
+    }
+
+    private JsonObject EvaluateElementStableByRef(string reference, JsonElement condition)
+    {
+        ElementRefEntry? entry = _apps.ResolveRef(reference);
+
+        if (entry is null)
+        {
+            return new JsonObject { ["satisfied"] = false, ["reason"] = "stale_ref" };
+        }
+
+        using UiaElementHandle? first = _apps.Uia.FindByRuntimeId(entry.Hwnd, entry.RuntimeId);
+
+        if (first is null)
+        {
+            return new JsonObject { ["satisfied"] = false, ["reason"] = "no_matching_element" };
+        }
+
+        first.RefreshInfo();
+        string before = ElementFinder.Fingerprint(first.Info, first.Observe());
+        int quietMs = Math.Clamp(GetInt(condition, "quiet_ms", 300), 0, 2000);
+        Thread.Sleep(quietMs);
+
+        using UiaElementHandle? second = _apps.Uia.FindByRuntimeId(entry.Hwnd, entry.RuntimeId);
+
+        if (second is null)
+        {
+            return new JsonObject { ["satisfied"] = false, ["reason"] = "element_disappeared" };
+        }
+
+        second.RefreshInfo();
+        bool stable = string.Equals(
+            before,
+            ElementFinder.Fingerprint(second.Info, second.Observe()),
+            StringComparison.Ordinal);
+
+        return new JsonObject
+        {
+            ["satisfied"] = stable,
+            ["stable"] = stable,
+            ["reason"] = stable ? null : "element_changed",
+            ["element"] = ElementPresenter.ToCompactJson(second.Info),
+        };
+    }
+
+    private JsonObject EvaluateElementValue(JsonElement condition)
+    {
+        string? reference = GetString(condition, "ref");
+        UiaElementInfo? info;
+        IntPtr hwnd;
+        ElementRefEntry? entry = null;
+        UiaElementHandle? handle = null;
+
+        if (!string.IsNullOrWhiteSpace(reference))
+        {
+            entry = _apps.ResolveRef(reference);
+
+            if (entry is null)
+            {
+                return new JsonObject { ["satisfied"] = false, ["reason"] = "stale_ref" };
+            }
+
+            hwnd = entry.Hwnd;
+            handle = _apps.Uia.FindByRuntimeId(entry.Hwnd, entry.RuntimeId);
+            info = handle?.Info;
+        }
+        else
+        {
+            info = FindConditionElement(condition, out TrackedApp? app);
+
+            if (info is null || app is null)
+            {
+                return new JsonObject { ["satisfied"] = false, ["reason"] = "no_matching_element" };
+            }
+
+            hwnd = app.Hwnd;
+            handle = _apps.Uia.FindByRuntimeId(app.Hwnd, info.RuntimeId);
+        }
+
+        ValueReadResult read;
+
+        try
+        {
+            if (handle is not null)
+            {
+                read = _values.Read(handle, hwnd, 8192, backend: "uia");
+            }
+            else if (entry is not null &&
+                     MsaaService.TryParse(entry.RuntimeId, out IntPtr msaaHwnd, out int ordinal))
+            {
+                read = _values.ReadMsaa(msaaHwnd, ordinal, 8192);
+            }
+            else
+            {
+                read = new ValueReadResult(
+                    null, null, "none", null, null, Array.Empty<string>(),
+                    "element_missing", ValueKind.None);
+            }
+        }
+        finally
+        {
+            handle?.Dispose();
+        }
+
+        string? value = read.Readable ? read.Value ?? read.Text : null;
+        string? equals = GetString(condition, "equals");
+        string? contains = GetString(condition, "contains");
+        string? regex = GetString(condition, "regex");
+        bool satisfied = false;
+
+        if (!string.IsNullOrEmpty(equals))
+        {
+            satisfied = string.Equals(value, equals, StringComparison.Ordinal);
+        }
+        else if (!string.IsNullOrEmpty(contains))
+        {
+            satisfied = value?.Contains(contains, StringComparison.Ordinal) == true;
+        }
+        else if (!string.IsNullOrEmpty(regex))
+        {
+            try
+            {
+                satisfied = value is not null && System.Text.RegularExpressions.Regex.IsMatch(
+                    value, regex, System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+                    TimeSpan.FromMilliseconds(100));
+            }
+            catch (ArgumentException)
+            {
+                throw new ToolException("E_INVALID_ARG", $"element_value regex 无效: {regex}");
+            }
+        }
+
+        return new JsonObject
+        {
+            ["satisfied"] = satisfied,
+            ["value"] = value,
+            ["source"] = read.Source,
+            ["readable"] = read.Readable,
+            ["element"] = info is null ? null : ElementPresenter.ToCompactJson(info),
+        };
+    }
+
+    private UiaElementInfo? FindConditionElement(JsonElement condition, out TrackedApp? app)
+    {
+        int? pid = GetInt(condition, "pid", -1) is var requested && requested >= 0
+            ? requested
+            : null;
+        app = _apps.FindApp(pid);
+
+        if (app is null)
+        {
+            return null;
+        }
+
+        string? name = GetString(condition, "name");
+        string? controlType = GetString(condition, "control_type");
+        string? automationId = GetString(condition, "automation_id");
+        return _apps.Uia.FindElement(app.Hwnd, name, controlType, automationId, null);
+    }
+
+    private JsonObject EvaluateReady(JsonElement condition)
+    {
+        int? pid = GetInt(condition, "pid", -1) is var requested && requested >= 0
+            ? requested
+            : null;
+        TrackedApp? app = _apps.FindApp(pid);
+
+        if (app is null)
+        {
+            return new JsonObject { ["satisfied"] = false, ["reason"] = "no_target_window" };
+        }
+
+        WindowInfo? window = WindowManager.FromHandle(app.Hwnd);
+
+        if (window is null)
+        {
+            return new JsonObject { ["satisfied"] = false, ["reason"] = "window_missing" };
+        }
+
+        bool responsive = WindowManager.IsWindowResponsive(app.Hwnd);
+        (int Left, int Top, int Width, int Height) first =
+            WindowManager.GetVisibleBounds(app.Hwnd);
+        Thread.Sleep(80);
+        (int Left, int Top, int Width, int Height) second =
+            WindowManager.GetVisibleBounds(app.Hwnd);
+        bool stable = first == second;
+
+        string? name = GetString(condition, "name");
+        string? controlType = GetString(condition, "control_type");
+        string? automationId = GetString(condition, "automation_id");
+        bool needsElement = !string.IsNullOrWhiteSpace(name) ||
+                            !string.IsNullOrWhiteSpace(controlType) ||
+                            !string.IsNullOrWhiteSpace(automationId);
+        bool elementFound = !needsElement;
+
+        if (needsElement)
+        {
+            try
+            {
+                elementFound = _apps.Uia.FindElements(
+                    app.Hwnd, name, UiaNameMatch.Exact, controlType, automationId, 1).Count > 0;
+            }
+            catch (COMException)
+            {
+                elementFound = false;
+            }
+        }
+
+        bool satisfied = window.Visible && responsive && stable && elementFound;
+
+        return new JsonObject
+        {
+            ["satisfied"] = satisfied,
+            ["reason"] = satisfied
+                ? "ready"
+                : !window.Visible ? "window_not_visible"
+                : !responsive ? "window_hung"
+                : !stable ? "bounds_unstable"
+                : "element_missing",
+            ["visible"] = window.Visible,
+            ["responsive"] = responsive,
+            ["stable"] = stable,
+            ["element_found"] = elementFound,
+            ["window"] = BuildWindowNode(window, trackedWindow: true),
+            ["bounds"] = new JsonObject
+            {
+                ["x"] = second.Left,
+                ["y"] = second.Top,
+                ["width"] = second.Width,
+                ["height"] = second.Height,
+            },
+        };
+    }
 
     private JsonObject EvaluateProcess(JsonElement condition)
     {

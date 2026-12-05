@@ -72,4 +72,16 @@ public sealed record SnapshotView(
     string? ScreenshotError,
     [property: JsonPropertyName("screenshot_preview")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    JsonNode? ScreenshotPreview);
+    JsonNode? ScreenshotPreview,
+    [property: JsonPropertyName("root_reason")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? RootReason = null,
+    [property: JsonPropertyName("semantic_only")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? SemanticOnly = null,
+    [property: JsonPropertyName("on_display")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? OnDisplay = null,
+    [property: JsonPropertyName("blocked_reason")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? BlockedReason = null);

@@ -48,7 +48,10 @@ internal sealed class InputTools
             OptionalString(arguments, "channel"),
             OptionalBool(arguments, "keep_foreground", false),
             OptionalBool(arguments, "fallback_input", false),
-            OptionalBool(arguments, "allow_destructive", false)));
+            OptionalBool(arguments, "allow_destructive", false),
+            OptionalString(arguments, "at"),
+            OptionalBool(arguments, "select_only", false),
+            OptionalInt(arguments, "max_attempts", 2)));
     }
 
     public ToolResponse Gesture(JsonElement arguments) =>
@@ -140,30 +143,64 @@ internal sealed class InputTools
         int? pid = OptionalNullableInt(arguments, "pid");
         long? hwnd = OptionalNullableLong(arguments, "hwnd");
         string? target = OptionalString(arguments, "target");
+        int holdMs = OptionalInt(arguments, "hold_ms", 0);
+        int repeat = OptionalInt(arguments, "repeat", 1);
+        int delayMs = OptionalInt(arguments, "delay_ms", 0);
 
         if (arguments.TryGetProperty("sequence", out JsonElement sequence) &&
             sequence.ValueKind == JsonValueKind.Array)
         {
-            var keys = new List<string>();
-
-            foreach (JsonElement item in sequence.EnumerateArray())
-            {
-                if (item.ValueKind != JsonValueKind.String)
-                {
-                    throw new ToolException("E_INVALID_ARG", "sequence 必须是字符串数组");
-                }
-
-                keys.Add(item.GetString() ?? string.Empty);
-            }
-
             return ToolResponseWriter.FromView(
-                _input.PressKeySequence(keys, keepForeground, pid, allowSystemKeys, observe, hwnd, target));
+                _input.PressKeySequence(
+                    ParseKeyList(sequence, "sequence"),
+                    keepForeground, pid, allowSystemKeys, observe, hwnd, target,
+                    holdMs, repeat, delayMs));
         }
 
-        string keysText = OptionalString(arguments, "keys")
-            ?? throw new ToolException("E_INVALID_ARG", "press_keys 需要 keys 或 sequence");
+        if (!arguments.TryGetProperty("keys", out JsonElement keys))
+        {
+            throw new ToolException("E_INVALID_ARG", "press_keys 需要 keys 或 sequence");
+        }
+
+        // keys 数组表示一个组合键（["Ctrl","End"] = "Ctrl+End"），不是序列。
+        string keysText = keys.ValueKind switch
+        {
+            JsonValueKind.String => keys.GetString() ?? string.Empty,
+            JsonValueKind.Array => string.Join("+", ParseKeyList(keys, "keys")),
+            _ => throw new ToolException("E_INVALID_ARG", "keys 必须是字符串或字符串数组"),
+        };
 
         return ToolResponseWriter.FromView(
-            _input.PressKeys(keysText, keepForeground, pid, allowSystemKeys, observe, hwnd, target));
+            _input.PressKeys(
+                keysText, keepForeground, pid, allowSystemKeys, observe, hwnd, target,
+                holdMs, repeat, delayMs));
+    }
+
+    private static List<string> ParseKeyList(JsonElement array, string field)
+    {
+        var keys = new List<string>();
+
+        foreach (JsonElement item in array.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String)
+            {
+                keys.Add(item.GetString() ?? string.Empty);
+            }
+            else if (item.ValueKind == JsonValueKind.Array)
+            {
+                keys.Add(string.Join("+", ParseKeyList(item, field)));
+            }
+            else
+            {
+                throw new ToolException("E_INVALID_ARG", $"{field} 必须是字符串或字符串数组");
+            }
+        }
+
+        if (keys.Count == 0 || keys.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new ToolException("E_INVALID_ARG", $"{field} 不能为空");
+        }
+
+        return keys;
     }
 }

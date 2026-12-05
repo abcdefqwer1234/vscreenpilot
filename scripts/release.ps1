@@ -29,6 +29,8 @@ if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish 失败"
 }
 
+& (Join-Path $PSScriptRoot "verify-package.ps1") -Path $server
+
 $exe = Join-Path $server "VScreenPilot.exe"
 $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
 $size = (Get-Item -LiteralPath $exe).Length
@@ -36,7 +38,8 @@ $size = (Get-Item -LiteralPath $exe).Length
 # 绿色版：只带运行必需的文件和许可证，不塞 pdb。
 $portable = Join-Path $staging "portable"
 New-Item -ItemType Directory -Path $portable -Force | Out-Null
-Copy-Item -LiteralPath $exe -Destination $portable
+Copy-Item -Path (Join-Path $server "*") -Destination $portable -Recurse -Force
+Get-ChildItem -LiteralPath $portable -Recurse -Filter *.pdb | Remove-Item -Force
 Copy-Item -LiteralPath "LICENSE", "THIRD-PARTY-NOTICES.md", "README.md" -Destination $portable
 
 $zip = Join-Path $Output "VScreenPilot-win-x64-$versionTag.zip"

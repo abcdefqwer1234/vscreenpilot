@@ -47,7 +47,8 @@ internal static class DestructiveTargetGuard
             info.Left, info.Top, info.Right, info.Bottom,
             info.Left + Math.Max(1, info.Width) / 2,
             info.Top + Math.Max(1, info.Height) / 2,
-            ResolvePolicy(), out _, out _));
+            ResolvePolicy(), out _, out _),
+        info.RuntimeId);
 
     /// <summary>
     /// 判定并返回命中视图；破坏性目标且未允许时抛 E_DESTRUCTIVE_TARGET。
@@ -77,7 +78,8 @@ internal static class DestructiveTargetGuard
             info.ControlTypeName,
             new BoundsView(info.Left, info.Top, info.Width, info.Height),
             info.Enabled,
-            destructive);
+            destructive,
+            info.RuntimeId);
 
         if (!destructive || allowDestructive || policy == Policy.Off)
         {

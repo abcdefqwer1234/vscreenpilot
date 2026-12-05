@@ -66,7 +66,28 @@ internal sealed record EnvironmentDisplayContext(
     Func<int> DisplayIndex,
     Func<string> DisplayDevice,
     Func<DisplayInfo> Ensure,
-    Func<DisplayInfo?> OwnDisplay);
+    Func<DisplayInfo?> OwnDisplay)
+{
+    public Func<EnvironmentDisplaySnapshot>? Snapshot { get; init; }
+}
+
+/// <summary>显示状态机的不可变快照；get_environment 只读它，不拿锁、不做 IOCTL。</summary>
+internal sealed record EnvironmentDisplaySnapshot(
+    DisplayMode Mode,
+    DisplayMode EffectiveMode,
+    string State,
+    long Epoch,
+    WorkArea? WorkArea,
+    string Isolation,
+    string? RecoveryStage,
+    int RecoveryAttempts,
+    string? LastRecoveryError,
+    bool Degraded,
+    int RequestedWidth,
+    int RequestedHeight,
+    int ActualWidth,
+    int ActualHeight,
+    IReadOnlyList<string> SupportedModes);
 
 /// <summary>get_environment 的只读诊断组装；不持有状态。</summary>
 internal sealed class EnvironmentReporter
@@ -87,24 +108,41 @@ internal sealed class EnvironmentReporter
     }
 
     private sealed record ProbeInputs(
-        string DriverStatus,
+        VddStatusDetail Driver,
         DisplayInfo? ParsecDisplay,
-        int VirtualX,
-        int VirtualY,
-        int VirtualWidth,
-        int VirtualHeight,
+        string DisplayState,
+        DisplayMode Mode,
+        DisplayMode EffectiveMode,
+        WorkArea? WorkArea,
+        int DesktopX,
+        int DesktopY,
+        int DesktopWidth,
+        int DesktopHeight,
         DisplayInfo? Primary,
         int MonitorCount,
-        IntPtr Foreground);
+        IntPtr Foreground,
+        string? DriverVersion,
+        bool VddFaulted,
+        int LastIoMs,
+        int LastIoError,
+        string? FaultReason,
+        long DisplayEpoch,
+        string? RecoveryStage,
+        int RecoveryAttempts,
+        string? LastRecoveryError,
+        string Isolation,
+        bool Degraded,
+        int RequestedWidth,
+        int RequestedHeight,
+        int ActualWidth,
+        int ActualHeight,
+        IReadOnlyList<string> SupportedModes);
 
     public EnvironmentView GetEnvironment(bool ensure)
     {
-        if (ensure)
-        {
-            _display.Ensure();
-        }
-
-        _apps.PruneApps();
+        // get_environment 只读：不再因为 ensure=true 同步挂屏/做 IOCTL。
+        // 需要挂载/自愈请显式调用 ensure_display。
+        _ = ensure;
 
         ProbeInputs probe = ProbeOutsideGate();
         EnvironmentView view = BuildLockedView(probe, out int? focusedPid);
@@ -120,25 +158,73 @@ internal sealed class EnvironmentReporter
         };
     }
 
-    /// <summary>锁外做可能慢的驱动/显示枚举：launch/release 持 _gate 时 get_environment 不应被拖住。</summary>
+    /// <summary>锁外做可能慢的驱动/显示枚举；get_environment 不应被挂载/重建的 _gate 拖住。</summary>
     private ProbeInputs ProbeOutsideGate()
     {
-        string driverStatus = VddDevice.QueryStatus().ToString();
+        VddStatusDetail driver = VddDevice.QueryStatusDetail();
         DisplayInfo? parsecDisplay = _display.OwnDisplay();
         (int vx, int vy, int vw, int vh) = DisplayTopology.VirtualScreenBounds();
         DisplayInfo? primaryDisplay = DisplayTopology.FindPrimary();
         int monitorCount = EnvironmentProbe.GetMonitorCount();
         IntPtr foregroundWindow = WindowManager.GetForegroundWindow();
+        EnvironmentDisplaySnapshot snapshot = _display.Snapshot?.Invoke()
+            ?? new EnvironmentDisplaySnapshot(
+                DisplayMode.Virtual, DisplayMode.Virtual, "absent", 0, null,
+                "shared_desktop", null, 0, null,
+                Degraded: false, RequestedWidth: 0, RequestedHeight: 0,
+                ActualWidth: 0, ActualHeight: 0, SupportedModes: []);
+        WorkArea? workArea = snapshot.WorkArea;
+        int version = _display.Vdd.CachedVersion;
+        string? versionText = version >= 0
+            ? $"{((version >> 16) & 0xFFFF)}.{version & 0xFFFF}"
+            : null;
+        IReadOnlyList<string> supportedModes = snapshot.SupportedModes.Count > 0
+            ? snapshot.SupportedModes
+            : snapshot.EffectiveMode == DisplayMode.Physical ||
+              snapshot.State is "faulted" or "lost" or "failed" || !driver.IsOk
+                ? []
+                : DisplayTopology.EnumerateModes(_display.DisplayDevice());
 
         return new ProbeInputs(
-            driverStatus, parsecDisplay, vx, vy, vw, vh, primaryDisplay, monitorCount, foregroundWindow);
+            driver,
+            parsecDisplay,
+            snapshot.State,
+            snapshot.Mode,
+            snapshot.EffectiveMode,
+            workArea,
+            vx, vy, vw, vh,
+            primaryDisplay,
+            monitorCount,
+            foregroundWindow,
+            versionText,
+            _display.Vdd.IsFaulted,
+            _display.Vdd.LastIoMs,
+            _display.Vdd.LastIoError,
+            _display.Vdd.FaultReason,
+            snapshot.Epoch,
+            snapshot.RecoveryStage,
+            snapshot.RecoveryAttempts,
+            snapshot.LastRecoveryError,
+            snapshot.Isolation,
+            snapshot.Degraded,
+            snapshot.RequestedWidth,
+            snapshot.RequestedHeight,
+            snapshot.ActualWidth,
+            snapshot.ActualHeight,
+            supportedModes);
     }
 
     private EnvironmentView BuildLockedView(ProbeInputs probe, out int? focusedPid)
     {
-        lock (_runtime.Gate)
+        // get_environment 不允许被调度锁拖住：200ms 拿不到锁就返回基于探测快照的降级视图。
+        if (!Monitor.TryEnter(_runtime.Gate, 200))
         {
-            string? driverVersion = ReadDriverVersion();
+            focusedPid = null;
+            return BuildBusyView(probe);
+        }
+
+        try
+        {
             int sessionId = CurrentSessionId();
             (List<string> clientRoots, JsonArray clientList, int otherClients, int? proxyPid, string? clientVersion) =
                 ReadClientContext();
@@ -147,7 +233,7 @@ internal sealed class EnvironmentReporter
             SessionView session = BuildSessionView(new SessionSnapshotInput(
                 sessionId,
                 new SessionClientSnapshot(clientRoots, clientList, otherClients, proxyPid, clientVersion),
-                new SessionUsage(workingSetMb, handles)));
+                new SessionUsage(workingSetMb, handles)), probe.Isolation);
 
             (VirtualDisplayView virtualDisplay, VirtualScreenView virtualScreen, PrimaryView primaryView) =
                 BuildDisplayViews(probe);
@@ -160,12 +246,63 @@ internal sealed class EnvironmentReporter
 
             focusedPid = foregroundApp?.Pid;
 
+            bool driverOk = probe.EffectiveMode == DisplayMode.Physical
+                ? true
+                : probe.Driver.IsOk;
+            bool ok = driverOk && Environment.UserInteractive;
+            bool displayReady = probe.EffectiveMode == DisplayMode.Physical ||
+                                probe.DisplayState is "ready" or "degraded";
+
             return new EnvironmentView
             {
-                Driver = new DriverView { Status = probe.DriverStatus, Version = driverVersion },
+                Driver = new DriverView
+                {
+                    Status = probe.Driver.Status.ToString(),
+                    Version = probe.DriverVersion,
+                    PnpProblemCode = probe.Driver.ProblemCode == 0 ? null : probe.Driver.ProblemCode,
+                    DevicePresent = probe.Driver.DevicePresent,
+                    InterfacePresent = probe.Driver.InterfacePresent,
+                    Faulted = probe.VddFaulted,
+                    LastIoMs = probe.LastIoMs,
+                    LastIoError = probe.LastIoError,
+                    FaultReason = string.IsNullOrWhiteSpace(probe.FaultReason) ? null : probe.FaultReason,
+                },
                 Session = session,
                 VirtualDisplay = virtualDisplay,
                 VirtualScreen = virtualScreen,
+                DisplayMode = probe.EffectiveMode == DisplayMode.Physical
+                    ? "physical"
+                    : probe.Mode == DisplayMode.Auto ? "auto" : "virtual",
+                DisplayState = probe.DisplayState,
+                DisplayReady = displayReady,
+                OverallReady = ok && displayReady,
+                Isolation = probe.Isolation,
+                WorkArea = probe.WorkArea is { } area
+                    ? new VirtualScreenView
+                    {
+                        X = area.X,
+                        Y = area.Y,
+                        Width = area.Width,
+                        Height = area.Height,
+                        Monitors = 1,
+                    }
+                    : null,
+                DesktopBounds = new VirtualScreenView
+                {
+                    X = probe.DesktopX,
+                    Y = probe.DesktopY,
+                    Width = probe.DesktopWidth,
+                    Height = probe.DesktopHeight,
+                    Monitors = probe.MonitorCount,
+                },
+                SupportedModes = probe.SupportedModes,
+                DisplayDegraded = probe.Degraded,
+                RequestedMode = probe.RequestedWidth > 0 && probe.RequestedHeight > 0
+                    ? new ModeView(probe.RequestedWidth, probe.RequestedHeight)
+                    : null,
+                ActualMode = probe.ActualWidth > 0 && probe.ActualHeight > 0
+                    ? new ModeView(probe.ActualWidth, probe.ActualHeight)
+                    : null,
                 Primary = primaryView,
                 Foreground = foregroundView,
                 Cursor = cursorView,
@@ -173,17 +310,84 @@ internal sealed class EnvironmentReporter
                 Metrics = _runtime.Metrics.ToView(),
             };
         }
+        finally
+        {
+            Monitor.Exit(_runtime.Gate);
+        }
     }
 
-    private string? ReadDriverVersion()
+    /// <summary>会话锁被长任务占用时的最小可用视图；不读 apps/foreground/焦点，避免二次阻塞。</summary>
+    private EnvironmentView BuildBusyView(ProbeInputs probe)
     {
-        if (!_display.Vdd.IsOpen)
-        {
-            return null;
-        }
+        bool driverOk = probe.EffectiveMode == DisplayMode.Physical || probe.Driver.IsOk;
+        bool ok = driverOk && Environment.UserInteractive;
+        bool displayReady = probe.EffectiveMode == DisplayMode.Physical ||
+                            probe.DisplayState is "ready" or "degraded";
 
-        int version = _display.Vdd.GetVersion();
-        return version >= 0 ? $"{((version >> 16) & 0xFFFF)}.{version & 0xFFFF}" : null;
+        (VirtualDisplayView virtualDisplay, VirtualScreenView virtualScreen, PrimaryView primaryView) =
+            BuildDisplayViews(probe);
+
+        return new EnvironmentView
+        {
+            Driver = new DriverView
+            {
+                Status = probe.Driver.Status.ToString(),
+                Version = probe.DriverVersion,
+                PnpProblemCode = probe.Driver.ProblemCode == 0 ? null : probe.Driver.ProblemCode,
+                DevicePresent = probe.Driver.DevicePresent,
+                InterfacePresent = probe.Driver.InterfacePresent,
+                Faulted = probe.VddFaulted,
+                LastIoMs = probe.LastIoMs,
+                LastIoError = probe.LastIoError,
+                FaultReason = string.IsNullOrWhiteSpace(probe.FaultReason) ? null : probe.FaultReason,
+            },
+            Session = new SessionView
+            {
+                Pid = Environment.ProcessId,
+                Initialized = _runtime.Initialized(),
+                Profile = _runtime.ProfileName,
+                Interactive = Environment.UserInteractive,
+                Elevated = Elevation.IsProcessElevated(),
+                Isolation = probe.Isolation,
+                Role = "daemon",
+                DaemonPid = Environment.ProcessId,
+            },
+            VirtualDisplay = virtualDisplay,
+            VirtualScreen = virtualScreen,
+            DisplayMode = probe.EffectiveMode == DisplayMode.Physical
+                ? "physical"
+                : probe.Mode == DisplayMode.Auto ? "auto" : "virtual",
+            DisplayState = probe.DisplayState,
+            DisplayReady = displayReady,
+            OverallReady = ok && displayReady,
+            Isolation = probe.Isolation,
+            WorkArea = probe.WorkArea is { } area
+                ? new VirtualScreenView
+                {
+                    X = area.X,
+                    Y = area.Y,
+                    Width = area.Width,
+                    Height = area.Height,
+                    Monitors = 1,
+                }
+                : null,
+            DesktopBounds = new VirtualScreenView
+            {
+                X = probe.DesktopX,
+                Y = probe.DesktopY,
+                Width = probe.DesktopWidth,
+                Height = probe.DesktopHeight,
+                Monitors = probe.MonitorCount,
+            },
+            SupportedModes = probe.SupportedModes,
+            DisplayDegraded = probe.Degraded,
+            Primary = primaryView,
+            Foreground = new ForegroundView(),
+            Cursor = BuildCursorView(),
+            Apps = [],
+            Metrics = _runtime.Metrics.ToView(),
+            DegradedReason = "session_busy",
+        };
     }
 
     private static int CurrentSessionId()
@@ -244,7 +448,7 @@ internal sealed class EnvironmentReporter
         }
     }
 
-    private SessionView BuildSessionView(SessionSnapshotInput input) =>
+    private SessionView BuildSessionView(SessionSnapshotInput input, string isolation) =>
         new()
         {
             Pid = Environment.ProcessId,
@@ -256,7 +460,7 @@ internal sealed class EnvironmentReporter
             RemoteSession = NativeMethods.GetSystemMetrics(0x1000) != 0,
             InputDesktop = EnvironmentProbe.IsInputDesktopAvailable(),
             Elevated = Elevation.IsProcessElevated(),
-            Isolation = "shared_desktop",
+            Isolation = isolation,
             Profile = _runtime.ProfileName,
             Epoch = _runtime.Epoch(),
             JobObject = _runtime.Job.Status,
@@ -287,14 +491,20 @@ internal sealed class EnvironmentReporter
         BuildDisplayViews(ProbeInputs probe)
     {
         DisplayInfo? display = probe.ParsecDisplay;
-        VirtualDisplayView virtualDisplay;
+        bool physical = probe.EffectiveMode == DisplayMode.Physical;
 
-        if (display is null)
+        if (physical)
         {
-            virtualDisplay = new VirtualDisplayView
+            var physicalView = new VirtualDisplayView
             {
                 Enabled = false,
                 Owned = false,
+                State = "ready",
+                Mode = "physical",
+                DisplayEpoch = probe.DisplayEpoch,
+                RecoveryStage = probe.RecoveryStage,
+                RecoveryAttempts = probe.RecoveryAttempts,
+                LastRecoveryError = probe.LastRecoveryError,
                 SelfHealed = _heal.SelfHealed(),
                 SelfHealCount = _heal.SelfHealCount(),
                 LastSelfHealReason = _heal.LastSelfHealReason(),
@@ -303,15 +513,44 @@ internal sealed class EnvironmentReporter
                 VddReopenCount = _heal.VddReopenCount(),
                 PositionEnforced = true,
             };
+
+            var physicalScreen = new VirtualScreenView();
+
+            DisplayInfo? primaryDisplay = probe.Primary;
+            return (physicalView, physicalScreen, BuildPrimaryView(primaryDisplay));
         }
-        else
-        {
-            virtualDisplay = new VirtualDisplayView
+
+        VirtualDisplayView virtualDisplay = display is null
+            ? new VirtualDisplayView
+            {
+                Enabled = false,
+                Owned = false,
+                State = probe.DisplayState,
+                Mode = probe.Mode == DisplayMode.Auto ? "auto" : "virtual",
+                DisplayEpoch = probe.DisplayEpoch,
+                RecoveryStage = probe.RecoveryStage,
+                RecoveryAttempts = probe.RecoveryAttempts,
+                LastRecoveryError = probe.LastRecoveryError,
+                SelfHealed = _heal.SelfHealed(),
+                SelfHealCount = _heal.SelfHealCount(),
+                LastSelfHealReason = _heal.LastSelfHealReason(),
+                AdoptedOrphan = _heal.AdoptedOrphan(),
+                DisplayRecreateCount = _heal.DisplayRecreateCount(),
+                VddReopenCount = _heal.VddReopenCount(),
+                PositionEnforced = true,
+            }
+            : new VirtualDisplayView
             {
                 Enabled = true,
                 Owned = _display.DisplayIndex() >= 0 &&
                         !string.IsNullOrWhiteSpace(_display.DisplayDevice()) &&
                         string.Equals(display.DeviceName, _display.DisplayDevice(), StringComparison.OrdinalIgnoreCase),
+                State = probe.DisplayState,
+                Mode = probe.Mode == DisplayMode.Auto ? "auto" : "virtual",
+                DisplayEpoch = probe.DisplayEpoch,
+                RecoveryStage = probe.RecoveryStage,
+                RecoveryAttempts = probe.RecoveryAttempts,
+                LastRecoveryError = probe.LastRecoveryError,
                 Device = display.DeviceName,
                 X = display.X,
                 Y = display.Y,
@@ -328,19 +567,24 @@ internal sealed class EnvironmentReporter
                 PositionEnforced = !_heal.DisplayPositionFallback(),
                 Lifetime = "host_session",
             };
-        }
 
-        var virtualScreen = new VirtualScreenView
-        {
-            X = probe.VirtualX,
-            Y = probe.VirtualY,
-            Width = probe.VirtualWidth,
-            Height = probe.VirtualHeight,
-            Monitors = probe.MonitorCount,
-        };
+        // virtual_screen 是“当前虚拟屏”，不再回落到主屏/桌面并集。
+        var virtualScreen = display is null
+            ? new VirtualScreenView()
+            : new VirtualScreenView
+            {
+                X = display.X,
+                Y = display.Y,
+                Width = display.Width,
+                Height = display.Height,
+                Monitors = 1,
+            };
 
-        DisplayInfo? primary = probe.Primary;
-        var primaryView = primary is null
+        return (virtualDisplay, virtualScreen, BuildPrimaryView(probe.Primary));
+    }
+
+    private static PrimaryView BuildPrimaryView(DisplayInfo? primary) =>
+        primary is null
             ? new PrimaryView()
             : new PrimaryView
             {
@@ -351,9 +595,6 @@ internal sealed class EnvironmentReporter
                 Height = primary.Height,
                 Dpi = (int)primary.Dpi,
             };
-
-        return (virtualDisplay, virtualScreen, primaryView);
-    }
 
     private (ForegroundView View, TrackedApp? App) BuildForegroundView(IntPtr foreground)
     {
@@ -428,10 +669,21 @@ internal sealed class EnvironmentReporter
                 LaunchedByUs = app.StartedProcess,
                 Owned = app.Owned,
                 CloseOnRelease = app.CloseWindowOnRelease,
+                PositionGuard = app.PositionGuard,
                 Dedicated = app.DedicatedProcess,
                 Detached = app.Detached,
                 Recovered = app.Recovered,
                 ClientId = includeOwner ? app.OwnerClientId : null,
+                OnDisplay = OnDisplay(app.Hwnd),
+                Ownership = string.IsNullOrEmpty(app.OwnershipState)
+                    ? app.Detached ? "detached" : app.Owned ? "managed" : "attached"
+                    : app.OwnershipState,
+                ClosePolicy = string.IsNullOrEmpty(app.ClosePolicy)
+                    ? app.CloseWindowOnRelease ? "on_release" : "never"
+                    : app.ClosePolicy,
+                OwnerAlive = _clients.Clients.All.Any(client =>
+                    string.Equals(client.Id, app.OwnerClientId, StringComparison.Ordinal)),
+                Windows = app.Windows.Select(window => BuildWindowView(window, app)).ToList(),
             });
         }
 
@@ -439,6 +691,62 @@ internal sealed class EnvironmentReporter
     }
 
     /// <summary>UIA 读取放到 _gate 外：即使 provider 卡住，release_environment 仍能进 _gate 清理。</summary>
+    private bool OnDisplay(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        DisplayInfo? display = _display.OwnDisplay();
+        WindowInfo? window = WindowManager.FromHandle(hwnd);
+
+        if (display is null || window is null)
+        {
+            return false;
+        }
+
+        long centerX = window.Rect.Left + window.Width / 2L;
+        long centerY = window.Rect.Top + window.Height / 2L;
+        return centerX >= display.X &&
+               centerX < (long)display.X + display.Width &&
+               centerY >= display.Y &&
+               centerY < (long)display.Y + display.Height;
+    }
+
+    private AppWindowView BuildWindowView(TrackedWindow window, TrackedApp app)
+    {
+        WindowInfo? live = WindowManager.FromHandle(window.Hwnd);
+        NativeMethods.WINDOWPLACEMENT original = window.OriginalSaved
+            ? window.OriginalPlacement
+            : window.CurrentPlacement;
+        NativeMethods.WINDOWPLACEMENT current = window.CurrentSaved
+            ? window.CurrentPlacement
+            : original;
+
+        return new AppWindowView
+        {
+            Hwnd = window.Hwnd.ToInt64(),
+            Title = live?.Title ?? window.Title,
+            Class = window.ClassName,
+            IsDialog = window.IsDialog,
+            OriginalBounds = ToBounds(original),
+            CurrentBounds = live is null
+                ? ToBounds(current)
+                : new BoundsView(live.Rect.Left, live.Rect.Top, live.Width, live.Height),
+            PositionGuard = window.PositionGuard || app.PositionGuard,
+            OnDisplay = OnDisplay(window.Hwnd),
+            Alive = live is not null,
+        };
+    }
+
+    private static BoundsView ToBounds(NativeMethods.WINDOWPLACEMENT placement) =>
+        new(
+            placement.normalPosition.Left,
+            placement.normalPosition.Top,
+            Math.Max(1, placement.normalPosition.Right - placement.normalPosition.Left),
+            Math.Max(1, placement.normalPosition.Bottom - placement.normalPosition.Top));
+
     private JsonNode? ReadFocusedElement(int? focusedPid)
     {
         if (focusedPid is null)

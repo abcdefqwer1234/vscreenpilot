@@ -1,0 +1,50 @@
+﻿{
+  "name": "copy_text",
+  "title": "Copy text",
+  "description": "Select and copy text from an element. copy_mode=row clicks the label cell and Ctrl+C (the property-grid workflow), cell selects the value cell, raw copies whatever is focused. Returns raw text plus parsed name/value pairs and the clipboard sequence. Clipboard is restored by default.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "ref": { "type": "string" },
+      "label_ref": { "type": "string" },
+      "value_ref": { "type": "string" },
+      "copy_mode": { "type": "string", "enum": ["row", "cell", "raw"] },
+      "select_all": { "type": "boolean" },
+      "wait_ms": { "type": "integer", "minimum": 100, "maximum": 5000 },
+      "restore_clipboard": { "type": "boolean" },
+      "allow_non_text": { "type": "boolean" },
+      "pid": { "type": "integer" }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "ref": { "type": ["string", "null"] },
+      "text": { "type": ["string", "null"] },
+      "raw": { "type": ["string", "null"] },
+      "parsed": { "type": ["array", "null"] },
+      "sequence": { "type": ["integer", "null"] },
+      "changed": { "type": ["boolean", "null"] },
+      "source": { "type": ["string", "null"] },
+      "bounds": { "type": ["object", "null"] },
+      "warnings": { "type": ["array", "null"] },
+      "code": { "type": ["string", "null"] },
+      "message": { "type": ["string", "null"] }
+    },
+    "additionalProperties": true
+  },
+  "readOnly": false,
+  "destructive": false,
+  "timeoutMs": 30000,
+  "policy": {
+    "mutates": true,
+    "lease": "IfLiveApps",
+    "sessionRead": true,
+    "sessionWrite": false,
+    "bypassWriteLock": false,
+    "writeTimeoutMs": 30000
+  }
+}
+
+

@@ -59,6 +59,19 @@ node tools/TestTool/run-all.mjs --report
 | t7 | Excel 单元格写入 | Excel COM 读回 |
 | t8 | 故障恢复 | 错误码 + 自愈状态 |
 
+## 确定性属性网格靶标
+
+`UiTarget` 新增两个模式，用于不依赖 CCW 的属性网格回归：
+
+```powershell
+UiTarget.exe --mode=real-property-grid --rows=30
+UiTarget.exe --mode=reveal-grid --rows=12
+```
+
+- `real-property-grid`：真实 WinForms `PropertyGrid`，值由 UIA 直接暴露，用于语义读取、遮挡与高完整性测试。
+- `reveal-grid`：ListView 标签 + 选中行后才出现的 `Edit`，用于 `read_property_grid reveal=auto|never`、分页、`source=row-select` 与逐行选中安全门测试。
+- `--rows` 控制行数（1–500）；超出可视区的行会触发 `row_select_scroll_required`/`row_select_out_of_window`，用于验证当前分页边界。
+
 ## 清理
 
 测试结束后删除 `tools/TestTool/results/`、`tools/TestTool/fixtures/`、`tools/TestTool/.tmp/`，并执行：

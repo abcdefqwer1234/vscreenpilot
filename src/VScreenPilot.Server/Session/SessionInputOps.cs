@@ -19,9 +19,11 @@ internal sealed class SessionInputOps
     public SessionInputOps(SessionManager host) => _host = host;
     public ClickRefView ClickElementRef(
         string reference, string? channel, bool keepForeground, bool fallbackInput = false,
-        bool allowDestructive = false) =>
+        bool allowDestructive = false, string? at = null, bool selectOnly = false,
+        int maxAttempts = 2) =>
         _host._input.ClickOps.ClickElementRef(
-            reference, channel, keepForeground, fallbackInput, allowDestructive);
+            reference, channel, keepForeground, fallbackInput, allowDestructive,
+            at, selectOnly, maxAttempts);
 
     public ClickView Click(SessionClickRequest request) => _host._input.ClickOps.Click(request);
 
@@ -34,9 +36,10 @@ internal sealed class SessionInputOps
     public PressKeysView PressKeys(
         string keys, bool keepForeground = false, int? pid = null,
         bool allowSystemKeys = false, bool observe = true, long? hwnd = null,
-        string? target = null) =>
+        string? target = null, int holdMs = 0, int repeat = 1, int delayMs = 0) =>
         _host._input.KeyboardOps.PressKeys(
-            keys, keepForeground, pid, allowSystemKeys, observe, hwnd, target);
+            keys, keepForeground, pid, allowSystemKeys, observe, hwnd, target,
+            holdMs, repeat, delayMs);
 
     public PressKeysView PressKeySequence(
         IReadOnlyList<string> keys,
@@ -45,9 +48,13 @@ internal sealed class SessionInputOps
         bool allowSystemKeys = false,
         bool observe = true,
         long? hwnd = null,
-        string? target = null) =>
+        string? target = null,
+        int holdMs = 0,
+        int repeat = 1,
+        int delayMs = 0) =>
         _host._input.KeyboardOps.PressKeySequence(
-            keys, keepForeground, pid, allowSystemKeys, observe, hwnd, target);
+            keys, keepForeground, pid, allowSystemKeys, observe, hwnd, target,
+            holdMs, repeat, delayMs);
 
     public InputLeaseView LeaseInput(
         string action, int? pid, int ttlMs, bool exclusive, bool force) =>

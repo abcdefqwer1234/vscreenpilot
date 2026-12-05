@@ -30,7 +30,8 @@ internal sealed record LaunchAppContext(
     Func<string, string> ResolvePath,
     Action<string> EnsureAppAllowed,
     Func<TrackedApp, bool> IsOwned,
-    Func<TrackedApp, bool> IsLive);
+    Func<TrackedApp, bool> IsLive,
+    Action<string> DropClientRefs);
 
 internal sealed record LaunchFocusContext(
     Action<IntPtr> RestoreForeground,

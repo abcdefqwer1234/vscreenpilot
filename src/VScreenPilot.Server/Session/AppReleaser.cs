@@ -63,14 +63,50 @@ internal sealed class AppReleaser
             return CloseWithDialog(app, policy);
         }
 
+        CloseDialogsFirst(app);
         NativeMethods.PostMessageW(app.Hwnd, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
-        return new CloseOutcome(null, null);
+
+        if (policy != "safe")
+        {
+            return new CloseOutcome(null, null);
+        }
+
+        // safe：只请求正常关闭，不强制结束进程，也不处理保存框。
+        // 窗口未关闭时返回 kept，由 EnvironmentReleaser 负责归位，避免丢未保存内容。
+        if (!AppTermination.WaitForWindowClosed(app.Hwnd, 2500) &&
+            NativeMethods.IsWindow(app.Hwnd))
+        {
+            return new CloseOutcome("kept", "窗口未响应 WM_CLOSE，按 abort 保留并归位");
+        }
+
+        return new CloseOutcome("closed", null);
+    }
+
+    private static void CloseDialogsFirst(TrackedApp app)
+    {
+        foreach (TrackedWindow window in app.Windows
+                     .Where(window => window.IsDialog && window.Hwnd != app.Hwnd))
+        {
+            if (window.Hwnd == IntPtr.Zero || !NativeMethods.IsWindow(window.Hwnd))
+            {
+                continue;
+            }
+
+            if (string.Equals(window.ClosePolicy, "never", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            NativeMethods.PostMessageW(window.Hwnd, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
+            AppTermination.WaitForWindowClosed(window.Hwnd, 300);
+        }
     }
 
     private CloseOutcome CloseWithDialog(TrackedApp app, string policy)
     {
         // 先走标准 WM_CLOSE：它等价于用户点标题栏 X，不会误点文档/标签页的关闭按钮。
         // 只有窗口忽略 WM_CLOSE 时，才退化为 UIA 查找关闭按钮。
+        CloseDialogsFirst(app);
         NativeMethods.PostMessageW(app.Hwnd, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
 
         if (!AppTermination.WaitForWindowClosed(app.Hwnd, 500))

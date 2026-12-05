@@ -52,9 +52,10 @@
         "type": "string",
         "enum": [
           "leave",
-          "kill"
+          "kill",
+          "fail"
         ],
-        "description": "Default leave. What to do when a newly started process shows no window: leave it running (console/launcher/installer, not added to the job) or kill its process tree."
+        "description": "Default leave. leave keeps a windowless process running (console/launcher/installer; not added to the job); kill terminates its process tree; fail returns E_NO_WINDOW with candidate_windows without killing it."
       },
       "lifecycle": {
         "type": "string",
@@ -71,6 +72,38 @@
           "keep"
         ],
         "description": "Default clamp: if the placed window is larger than the virtual display, resize it to fit and report a warning. keep preserves the app size; read tools can still clip regions."
+      },
+      "position_guard": {
+        "type": "boolean",
+        "description": "Keep the window on the virtual display: a 500ms daemon poll moves it back if the app relocates itself. Use ensure_on_display(guard=true) to enable it later."
+      },
+      "takeover": {
+        "type": "boolean",
+        "description": "Default false. Take over a tracked app owned by another live client; old client refs are dropped."
+      },
+      "attach_only": {
+        "type": "boolean",
+        "description": "Default false. Register the window without moving, maximizing, adding to the job, or closing it."
+      },
+      "ownership": {
+        "type": "string",
+        "enum": ["attached", "managed", "ephemeral", "detached"],
+        "description": "Default managed (attached when attach_only=true, detached when lifecycle=detached). ephemeral defaults close_policy=on_disconnect; detached never joins the job."
+      },
+      "position_guard_ttl_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 3600000,
+        "description": "Optional position guard TTL. 0 means no TTL."
+      },
+      "close_on_release": {
+        "type": "boolean",
+        "description": "Default false: release/daemon stop keeps the app running and only restores its placement. Set true to close the app on release."
+      },
+      "close_policy": {
+        "type": "string",
+        "enum": ["never", "on_release", "on_disconnect", "on_daemon_exit"],
+        "description": "Default never (ephemeral defaults on_disconnect). on_release closes only on explicit release; on_disconnect only when the client disconnects; on_daemon_exit only when the daemon exits. close_on_release=true maps to on_release."
       }
     }
   },

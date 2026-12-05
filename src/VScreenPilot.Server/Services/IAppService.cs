@@ -23,7 +23,9 @@ internal sealed class AppToolService : IAppService
             request.Pid,
             new LaunchOptions(
                 request.WaitMs, request.NewInstance, request.EnsureDocument,
-                request.Place, request.Maximize, request.OnNoWindow, request.Lifecycle, request.Fit))
+                request.Place, request.Maximize, request.OnNoWindow, request.Lifecycle, request.Fit,
+                request.PositionGuard, request.CloseOnRelease, request.Takeover, request.AttachOnly,
+                request.Ownership, request.ClosePolicy, request.PositionGuardTtlMs))
         {
             Hwnd = request.Hwnd,
         });

@@ -10,7 +10,8 @@ internal interface IInputService
     ClickView Click(ClickRequest request);
     ClickRefView ClickRef(
         string reference, string? channel, bool keepForeground, bool fallbackInput,
-        bool allowDestructive = false);
+        bool allowDestructive = false, string? at = null, bool selectOnly = false,
+        int maxAttempts = 2);
     GestureView Gesture(JsonElement arguments);
     ClickTextView ClickText(ClickTextRequest request);
     TypeTextView TypeText(
@@ -18,10 +19,10 @@ internal interface IInputService
         long? hwnd, bool strictVerify, int paceMs, string? target = null);
     PressKeysView PressKeys(
         string keys, bool keepForeground, int? pid, bool allowSystemKeys, bool observe, long? hwnd,
-        string? target = null);
+        string? target = null, int holdMs = 0, int repeat = 1, int delayMs = 0);
     PressKeysView PressKeySequence(
         IReadOnlyList<string> keys, bool keepForeground, int? pid, bool allowSystemKeys, bool observe,
-        long? hwnd, string? target = null);
+        long? hwnd, string? target = null, int holdMs = 0, int repeat = 1, int delayMs = 0);
     InputLeaseView LeaseInput(
         string action, int? pid, int ttlMs, bool exclusive, bool force);
 }
@@ -50,8 +51,11 @@ internal sealed class InputToolService : IInputService
 
     public ClickRefView ClickRef(
         string reference, string? channel, bool keepForeground, bool fallbackInput,
-        bool allowDestructive = false) =>
-        _session.InputOps.ClickElementRef(reference, channel, keepForeground, fallbackInput, allowDestructive);
+        bool allowDestructive = false, string? at = null, bool selectOnly = false,
+        int maxAttempts = 2) =>
+        _session.InputOps.ClickElementRef(
+            reference, channel, keepForeground, fallbackInput, allowDestructive,
+            at, selectOnly, maxAttempts);
 
     public GestureView Gesture(JsonElement arguments) => _session.InputOps.Gesture(arguments);
 
@@ -83,15 +87,17 @@ internal sealed class InputToolService : IInputService
 
     public PressKeysView PressKeys(
         string keys, bool keepForeground, int? pid, bool allowSystemKeys, bool observe, long? hwnd,
-        string? target = null) =>
+        string? target = null, int holdMs = 0, int repeat = 1, int delayMs = 0) =>
         _session.InputOps.PressKeys(
-            keys, keepForeground, pid, allowSystemKeys, observe, hwnd, target);
+            keys, keepForeground, pid, allowSystemKeys, observe, hwnd, target,
+            holdMs, repeat, delayMs);
 
     public PressKeysView PressKeySequence(
         IReadOnlyList<string> keys, bool keepForeground, int? pid, bool allowSystemKeys, bool observe,
-        long? hwnd, string? target = null) =>
+        long? hwnd, string? target = null, int holdMs = 0, int repeat = 1, int delayMs = 0) =>
         _session.InputOps.PressKeySequence(
-            keys, keepForeground, pid, allowSystemKeys, observe, hwnd, target);
+            keys, keepForeground, pid, allowSystemKeys, observe, hwnd, target,
+            holdMs, repeat, delayMs);
 
     public InputLeaseView LeaseInput(
         string action, int? pid, int ttlMs, bool exclusive, bool force) =>

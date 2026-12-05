@@ -1,7 +1,7 @@
 {
   "name": "list_windows",
   "title": "List top-level windows",
-  "description": "Read-only triage of visible top-level windows. Returns hwnd/pid/process/class/bounds, whether the window is on this session's virtual display, whether its pid is tracked by this session, and whether it runs at a higher integrity level. Titles of unmanaged windows are redacted (title_redacted=true), so title_contains only matches tracked windows. Reads all top-level windows in the session; run in a trusted environment. Use it before launch_or_place_app(hwnd=...) when a dialog or popup is not reachable through snapshot.",
+  "description": "Read-only triage of visible top-level windows. Returns hwnd/pid/process/class/bounds, whether the window is on this session's virtual display, whether its pid is tracked by this session, and whether it runs at a higher integrity level. title_contains always matches the real title; titles of unmanaged windows stay redacted by default (title_redacted=true, title_match=true when the filter matched), and include_titles=true reveals them explicitly. Use it before launch_or_place_app(hwnd=...) when a dialog or popup is not reachable through snapshot.",
   "inputSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -21,7 +21,11 @@
       },
       "title_contains": {
         "type": "string",
-        "description": "Case-insensitive substring filter on titles. Only effective for tracked windows; unmanaged titles are redacted."
+        "description": "Case-insensitive substring filter on the real title. Matches unmanaged windows too; use title_match to see whether a redacted title matched."
+      },
+      "include_titles": {
+        "type": "boolean",
+        "description": "Default false. true returns real titles for unmanaged windows; this may leak document/mail titles from the user's desktop."
       },
       "limit": {
         "type": "integer",

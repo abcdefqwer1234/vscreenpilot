@@ -15,7 +15,16 @@ internal interface IElementService
     SetElementValueView SetValue(
         string reference, string value, bool allowKeyboard, string? mode, bool allowDestructive,
         bool strictVerify);
-    ElementTextView GetText(string reference, int maxChars);
+    ElementTextView GetText(string reference, int maxChars, bool allowClipboard = false);
+    ReadElementView ReadElement(ReadElementQuery query);
+    RefreshElementView RefreshElement(string reference);
+    PropertyGridView ReadPropertyGrid(PropertyGridQuery query);
+    CopyTextView CopyText(CopyTextQuery query);
+    SemanticActionView SelectElement(string reference, string pattern, bool allowDestructive);
+    SemanticActionView ExpandElement(string reference);
+    EnsureOnDisplayView EnsureOnDisplay(
+        string? reference, long? hwnd, int? pid, bool move, bool guard,
+        string? mode = null, int guardTtlMs = 0);
     TabActionView SelectTab(string name, string nameMatch, int index, int? pid);
     TabActionView CloseTab(
         string name, string nameMatch, int index, int? pid, bool allowDestructive);
@@ -43,7 +52,13 @@ internal sealed class ElementToolService : IElementService
             query.Prefer,
             query.Within,
             query.NewSnapshot,
-            query.Scope));
+            query.Scope,
+            query.RootStrategy,
+            query.Backend,
+            query.Freshness,
+            query.Refresh,
+            query.QuietMs,
+            query.IncludeValues));
 
     public TableView ReadTable(TableQuery query) => _session.ElementOps.ReadTable(query);
 
@@ -54,7 +69,10 @@ internal sealed class ElementToolService : IElementService
                 query.InteractiveOnly,
                 query.MaxNodes,
                 query.Root,
-                query.Pid),
+                query.Pid,
+                query.TimeBudgetMs,
+                query.Cursor,
+                query.RootStrategy),
             query.Format,
             query.NewSnapshot);
 
@@ -69,8 +87,32 @@ internal sealed class ElementToolService : IElementService
         _session.ElementOps.SetElementValue(
             reference, value, allowKeyboard, mode, allowDestructive, strictVerify);
 
-    public ElementTextView GetText(string reference, int maxChars) =>
-        _session.ElementOps.GetElementText(reference, maxChars);
+    public ElementTextView GetText(string reference, int maxChars, bool allowClipboard = false) =>
+        _session.ElementOps.GetElementText(reference, maxChars, allowClipboard);
+
+    public ReadElementView ReadElement(ReadElementQuery query) =>
+        _session.ElementOps.ReadElement(query);
+
+    public RefreshElementView RefreshElement(string reference) =>
+        _session.ElementOps.RefreshElement(reference);
+
+    public PropertyGridView ReadPropertyGrid(PropertyGridQuery query) =>
+        _session.ElementOps.ReadPropertyGrid(query);
+
+    public CopyTextView CopyText(CopyTextQuery query) =>
+        _session.ElementOps.CopyText(query);
+
+    public SemanticActionView SelectElement(string reference, string pattern, bool allowDestructive) =>
+        _session.ElementOps.SelectElement(reference, pattern, allowDestructive);
+
+    public SemanticActionView ExpandElement(string reference) =>
+        _session.ElementOps.ExpandElement(reference);
+
+    public EnsureOnDisplayView EnsureOnDisplay(
+        string? reference, long? hwnd, int? pid, bool move, bool guard,
+        string? mode = null, int guardTtlMs = 0) =>
+        _session.ElementOps.EnsureOnDisplay(
+            reference, hwnd, pid, move, guard, mode, guardTtlMs);
 
     public TabActionView SelectTab(string name, string nameMatch, int index, int? pid) =>
         _session.ElementOps.SelectTab(name, nameMatch, index, pid);

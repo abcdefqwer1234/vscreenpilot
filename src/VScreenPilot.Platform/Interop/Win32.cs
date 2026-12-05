@@ -43,6 +43,39 @@ internal static class Win32
         IntPtr lpBytesReturned,
         ref OVERLAPPED lpOverlapped);
 
+    [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "DeviceIoControl")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool DeviceIoControlPtr(
+        IntPtr hDevice,
+        uint dwIoControlCode,
+        IntPtr lpInBuffer,
+        int nInBufferSize,
+        IntPtr lpOutBuffer,
+        int nOutBufferSize,
+        IntPtr lpBytesReturned,
+        IntPtr lpOverlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "GetOverlappedResultEx")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetOverlappedResultExPtr(
+        IntPtr hFile,
+        IntPtr lpOverlapped,
+        out uint lpNumberOfBytesTransferred,
+        uint dwMilliseconds,
+        [MarshalAs(UnmanagedType.Bool)] bool bAlertable);
+
+    [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "GetOverlappedResult")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetOverlappedResultPtr(
+        IntPtr hFile,
+        IntPtr lpOverlapped,
+        out uint lpNumberOfBytesTransferred,
+        [MarshalAs(UnmanagedType.Bool)] bool bWait);
+
+    [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "CancelIoEx")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool CancelIoExPtr(IntPtr hFile, IntPtr lpOverlapped);
+
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool GetOverlappedResultEx(
@@ -167,7 +200,8 @@ internal static class Win32
     internal const uint CmProbDisabled = 22;
     internal const uint CmProbHardwareDisabled = 29;
     internal const uint CmProbDisabledService = 32;
-    internal const uint CmProbFailedPostStart = 10;
+    internal const uint CmProbFailedStart = 10;
+    internal const uint CmProbFailedPostStart = 43;
 
     [DllImport("cfgmgr32.dll", SetLastError = true)]
     internal static extern int CM_Get_DevNode_Status(
@@ -293,6 +327,8 @@ internal static class Win32
     internal const int SmXVirtualScreen = 76;
     internal const int SmYVirtualScreen = 77;
     internal const int SmCMonitors = 80;
+    internal const int SmCxScreen = 0;
+    internal const int SmCyScreen = 1;
 
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern int GetSystemMetrics(int nIndex);

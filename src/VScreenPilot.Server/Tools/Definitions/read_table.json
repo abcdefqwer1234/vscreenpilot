@@ -1,7 +1,7 @@
-{
+﻿{
   "name": "read_table",
   "title": "Read table",
-  "description": "Read a UIA table/grid into row objects. Uses GridPattern when available (rows/columns/items) and TablePattern column headers; falls back to grouping DataItem descendants by bounds. Supports column filtering, row offset and cell limits. Use this instead of Ctrl+A/C clipboard copies or a full tree snapshot.",
+  "description": "Read a UIA table/grid into row objects. Uses GridPattern when available (rows/columns/items) and TablePattern column headers; falls back to grouping DataItem descendants by bounds. Supports column filtering, row offset and cell limits. mode=label_value routes to the property-grid reader without input injection (reveal=never); use read_property_grid reveal=auto when a grid needs row selection to expose values. Use this instead of Ctrl+A/C clipboard copies or a full tree snapshot.",
   "inputSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -66,6 +66,46 @@
         "type": "integer",
         "minimum": 1,
         "maximum": 20000
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "label_value"
+        ],
+        "description": "label_value routes to the property-grid reader with the same LabelValueParser and reveal=never (no input injection)."
+      },
+      "backend": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "uia",
+          "msaa",
+          "clipboard"
+        ]
+      },
+      "freshness": {
+        "type": "string",
+        "enum": [
+          "live",
+          "stable"
+        ]
+      },
+      "quiet_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2000
+      },
+      "allow_clipboard": {
+        "type": "boolean"
+      },
+      "copy_mode": {
+        "type": "string",
+        "enum": [
+          "row",
+          "cell",
+          "raw"
+        ]
       }
     }
   },

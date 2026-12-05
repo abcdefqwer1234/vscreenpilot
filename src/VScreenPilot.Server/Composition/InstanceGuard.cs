@@ -66,14 +66,40 @@ internal static class InstanceGuard
         var registry = new InstanceRegistry(profile);
         InstanceRegistry.Entry? entry = registry.Read();
 
+        bool processAlive = false;
+
+        if (entry is { Pid: > 0 } ownerEntry)
+        {
+            try
+            {
+                using var process = System.Diagnostics.Process.GetProcessById(ownerEntry.Pid);
+                processAlive = !process.HasExited;
+            }
+            catch (Exception)
+            {
+                processAlive = false;
+            }
+        }
+
+        var ownerJson = entry?.ToJson();
+        if (ownerJson is not null)
+        {
+            ownerJson["source"] = entry!.VersionSource;
+            ownerJson["process_alive"] = processAlive;
+        }
+
+        string hint = entry is { Stopping: true }
+            ? "owner 正在停止；等待其 pid 退出，或使用 --cli stop --force"
+            : "关闭占用实例的 MCP 客户端；旧版本可能需要关闭其父进程或用任务管理器结束 owner.pid";
+
         var payload = new JsonObject
         {
             ["code"] = "E_INSTANCE_BUSY",
             ["profile"] = profile,
             ["mutex"] = $@"Global\{Profile.MutexName(profile)}",
-            ["owner"] = entry?.ToJson(),
+            ["owner"] = ownerJson,
             ["error"] = error,
-            ["hint"] = "关闭占用实例的 MCP 客户端；旧版本可能需要关闭其父进程或用任务管理器结束 owner.pid",
+            ["hint"] = hint,
         };
 
         try
@@ -87,16 +113,18 @@ internal static class InstanceGuard
                 Console.Error.WriteLine(
                     $"  owner: pid={entry.Pid}, started={entry.StartedAt}, " +
                     $"cwd={(string.IsNullOrWhiteSpace(entry.Cwd) ? "unknown" : entry.Cwd)}, " +
-                    $"version={entry.Version}, elevated={entry.Elevated}");
+                    $"version={entry.Version ?? "unknown"}, source={entry.VersionSource}, " +
+                    $"elevated={entry.Elevated}, stopping={entry.Stopping}, alive={processAlive}");
             }
             else
             {
-                Console.Error.WriteLine("  owner: unknown（可能是旧版本/其他用户）");
+                Console.Error.WriteLine("  owner: unknown（可能是旧版本、其他用户或 registry 尚未写入）");
             }
 
             Console.Error.WriteLine("  解法:");
             Console.Error.WriteLine("    1) 关闭占用实例的 MCP 客户端（旧版本需要关闭其父进程）");
             Console.Error.WriteLine("    2) 任务管理器结束 owner.pid（需相同权限）");
+            Console.Error.WriteLine("    3) 若 owner.stopping=true，等待其退出或执行 --cli stop --force");
             Console.Error.WriteLine(payload.ToJsonString());
         }
         catch (Exception exception)

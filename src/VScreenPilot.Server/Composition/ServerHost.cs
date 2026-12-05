@@ -51,6 +51,9 @@ internal sealed class ServerHost : IDisposable
     private readonly PipeHost _pipeHost;
     private ConsoleCtrlHandler? _ctrlHandler;
     private readonly ManualResetEventSlim? _stop;
+    private Timer? _heartbeat;
+    private int _shutdownStarted;
+    private int _exitDone;
 
     public ServerHost(ServerHostResources resources, ServerHostSettings settings)
     {
@@ -74,18 +77,129 @@ internal sealed class ServerHost : IDisposable
 
     public void Dispose()
     {
+        StartExitWatchdog();
+        _heartbeat?.Dispose();
+        _heartbeat = null;
         _pipeHost.Dispose();
         _control.Dispose();
         _session.Dispose();
         _registry.Delete();
     }
 
+    /// <summary>正常 EOF/空闲退出也要有硬上限：清理卡住时不能把进程永久留住。</summary>
+    private void StartExitWatchdog()
+    {
+        var watchdog = new Thread(() =>
+        {
+            Thread.Sleep(6000);
+            ForceExit("exit_watchdog");
+        })
+        {
+            IsBackground = true,
+            Name = "VspExitWatchdog",
+        };
+        watchdog.Start();
+    }
+
     private void Shutdown()
     {
-        _pipeHost.Dispose();
-        _control.Dispose();
-        _registry.Delete();
-        _session.Dispose();
+        if (Interlocked.Exchange(ref _shutdownStarted, 1) != 0)
+        {
+            return;
+        }
+
+        // 先写 stopping：即使清理卡死，CLI 也能识别真实 owner，而不是“活着但无 registry”。
+        MarkStopping();
+
+        // 独立 watchdog：清理路径可能卡在 UIA COM、窗口归位或驱动 IOCTL 上。
+        // 5 秒后无条件退出，保证 stop 不会因为某个 Dispose 无界等待而失效。
+        var watchdog = new Thread(() =>
+        {
+            Thread.Sleep(5000);
+            ForceExit("watchdog");
+        })
+        {
+            IsBackground = true,
+            Name = "VspShutdownWatchdog",
+        };
+        watchdog.Start();
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                _heartbeat?.Dispose();
+                _heartbeat = null;
+                _pipeHost.Dispose();
+                _control.Dispose();
+                _session.Dispose();
+            }
+            catch (Exception exception)
+            {
+                _log.Warn($"关闭清理失败，交由 watchdog 退出: {exception.Message}");
+            }
+            finally
+            {
+                ForceExit("clean");
+            }
+        });
+    }
+
+    private void MarkStopping()
+    {
+        try
+        {
+            InstanceRegistry.Entry? entry = _registry.ReadRaw();
+
+            if (entry is null || entry.Pid != Environment.ProcessId)
+            {
+                entry = InstanceRegistry.Create(_session.ProfileName, ready: false);
+            }
+
+            entry.Pid = Environment.ProcessId;
+            entry.Ready = false;
+            entry.Stopping = true;
+            entry.StoppingSince = DateTimeOffset.UtcNow.ToString("O");
+            entry.LastExit = "stopping";
+            _registry.Write(entry);
+        }
+        catch (Exception exception)
+        {
+            _log.Warn($"写入 stopping registry 失败: {exception.Message}");
+        }
+    }
+
+    private void ForceExit(string reason)
+    {
+        if (Interlocked.Exchange(ref _exitDone, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            InstanceRegistry.Entry? entry = _registry.ReadRaw();
+
+            if (entry is not null && entry.Pid == Environment.ProcessId)
+            {
+                entry.Stopping = false;
+                entry.Ready = false;
+                entry.LastExit = reason;
+                _registry.Write(entry);
+            }
+
+            // watchdog 退出保留一条“已死”的 registry，供下一次启动看到 last_exit；
+            // 正常退出则删除，避免诊断把死实例当成残留。
+            if (reason is not ("watchdog" or "exit_watchdog"))
+            {
+                _registry.Delete();
+            }
+        }
+        catch (Exception exception)
+        {
+            LogSink.Debug($"忽略异常: {exception.Message}");
+        }
+
         Environment.Exit(0);
     }
 
@@ -104,6 +218,7 @@ internal sealed class ServerHost : IDisposable
         }
         finally
         {
+            StartExitWatchdog();
             sigterm?.Dispose();
             _pipeHost.Dispose();
             _control.Dispose();
@@ -123,7 +238,21 @@ internal sealed class ServerHost : IDisposable
 
         entry.Ready = true;
         entry.DisplayDevice = _session.VirtualDisplay?.DeviceName ?? string.Empty;
+        entry.LastHeartbeat = DateTimeOffset.UtcNow.ToString("O");
         _registry.Write(entry);
+
+        _heartbeat = new Timer(_ =>
+        {
+            try
+            {
+                entry.LastHeartbeat = DateTimeOffset.UtcNow.ToString("O");
+                _registry.Write(entry);
+            }
+            catch (Exception exception)
+            {
+                _log.Warn($"heartbeat 写入失败: {exception.Message}");
+            }
+        }, null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
     }
 
     private void WatchParent(string[] args)
@@ -150,11 +279,8 @@ internal sealed class ServerHost : IDisposable
 
         _ctrlHandler = _ =>
         {
-            _pipeHost.Dispose();
-            _control.Dispose();
-            _session.Dispose();
-            _registry.Delete();
-            return false;
+            Shutdown();
+            return true;
         };
         SetConsoleCtrlHandler(_ctrlHandler, true);
     }
@@ -179,6 +305,12 @@ internal sealed class ServerHost : IDisposable
 
     private void DisposeProcessResources()
     {
+        if (Volatile.Read(ref _shutdownStarted) != 0)
+        {
+            // 已进入 Shutdown：不要再次同步 Dispose，否则 ProcessExit 会被卡死。
+            return;
+        }
+
         _pipeHost.Dispose();
         _control.Dispose();
         _session.Dispose();
@@ -277,14 +409,15 @@ internal sealed class ServerHost : IDisposable
             return 3;
         }
 
+        InstanceRegistry.ClearStopIntent(profile);
+
         var job = new JobObject();
         var stateStore = new StateStore(log);
         var session = new SessionManager(log, stateStore, job, allowScript);
         SessionWiring.Wire(session, log);
         var trace = new TraceLog();
         var registry = new InstanceRegistry(profile);
-        InstanceRegistry.Entry entry = InstanceRegistry.Create(profile, ready: false);
-        registry.Write(entry);
+        InstanceRegistry.Entry entry = registry.StartSession(profile);
 
         // daemon 不占用 stdio，用一个停止信号驱动退出。
         var stop = new ManualResetEventSlim(false);
@@ -315,6 +448,7 @@ internal sealed class ServerHost : IDisposable
         catch (Exception exception)
         {
             log.Warn($"独立 daemon 清理失败: {exception.Message}");
+            registry.RecordError(exception.Message);
             return 1;
         }
         finally

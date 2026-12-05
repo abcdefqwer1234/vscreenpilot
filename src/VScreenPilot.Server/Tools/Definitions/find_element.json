@@ -40,6 +40,34 @@
         ],
         "description": "Default app: search all top-level windows of the tracked app. snapshot: only search the current snapshot root window. Use outside_snapshot/sources to detect results from other windows."
       },
+      "root_strategy": {
+        "type": "string",
+        "enum": ["auto", "main", "active_popup", "largest"],
+        "description": "Default auto: modal/owned dialog if present, otherwise the main window."
+      },
+      "backend": {
+        "type": "string",
+        "enum": ["auto", "uia", "msaa"],
+        "description": "Default auto: UIA then MSAA fallback. msaa forces the MSAA walker for the whole app window (within is rejected); uia disables fallback."
+      },
+      "freshness": {
+        "type": "string",
+        "enum": ["live", "stable", "cached"],
+        "description": "Default live: read current properties without the UIA cache. stable samples twice within quiet_ms and returns stable=false on change. cached uses FindAllBuildCache."
+      },
+      "refresh": {
+        "type": "boolean",
+        "description": "Default false. Force a new snapshot generation and refresh matched elements."
+      },
+      "quiet_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2000
+      },
+      "include_values": {
+        "type": "boolean",
+        "description": "Default false. Include the current value for each matched element without clipboard/OCR."
+      },
       "role": {
         "type": "string",
         "enum": [
@@ -204,6 +232,40 @@
           "null"
         ],
         "items": {}
+      },
+      "source": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "Value source when include_values=true: uia-value/uia-text/uia-legacy/label/none."
+      },
+      "readable": {
+        "type": [
+          "boolean",
+          "null"
+        ],
+        "description": "True only when include_values=true and a real value/text was read."
+      },
+      "stable": {
+        "type": [
+          "boolean",
+          "null"
+        ],
+        "description": "freshness=stable only: false when the fingerprint changed within quiet_ms."
+      },
+      "warnings": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": { "type": "string" }
+      },
+      "snapshot_generation": {
+        "type": [
+          "integer",
+          "null"
+        ]
       }
     },
     "additionalProperties": true

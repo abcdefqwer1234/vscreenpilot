@@ -44,6 +44,43 @@ internal sealed class UiaTextOps
     /// </summary>
     public string? GetText(IUIAutomationElement element, int maxChars = 65536)
     {
+        return GetTextWithSource(element, maxChars).Text;
+    }
+
+    /// <summary>
+    /// 读取文本并报告来源：TextPattern → ValuePattern → LegacyIAccessible。
+    /// 值读取链需要知道实际命中的 provider，不能只看返回值。
+    /// </summary>
+    public (string? Text, string? Source) GetTextWithSource(
+        IUIAutomationElement element, int maxChars = 65536)
+    {
+        string? text = ReadPatternText(element, maxChars);
+
+        if (!string.IsNullOrEmpty(text))
+        {
+            return (text, "uia-text");
+        }
+
+        string? value = GetValue(element);
+
+        if (!string.IsNullOrEmpty(value))
+        {
+            return (value, "uia-value");
+        }
+
+        UiaLegacyReadResult legacy = _core.Patterns.ReadLegacy(element);
+
+        if (!string.IsNullOrEmpty(legacy.Value))
+        {
+            return (legacy.Value, "uia-legacy");
+        }
+
+        // LegacyIAccessible.Name 是标签，不是值；由 ElementValueReader 作为 label 返回。
+        return (null, null);
+    }
+
+    private string? ReadPatternText(IUIAutomationElement element, int maxChars)
+    {
         lock (_core._sync)
         {
             object? pattern = null;
@@ -66,7 +103,7 @@ internal sealed class UiaTextOps
             catch (Exception exception) when (
                 exception is COMException or ArgumentException or InvalidOperationException)
             {
-                // 不是所有 provider 都支持 TextPattern；继续尝试 ValuePattern。
+                // 不是所有 provider 都支持 TextPattern；继续尝试其它来源。
                 LogSink.Debug($"忽略异常: {exception.Message}");
             }
             finally
@@ -75,7 +112,7 @@ internal sealed class UiaTextOps
                 UiaElementFactoryOps.ReleaseElement(pattern);
             }
 
-            return GetValue(element);
+            return null;
         }
     }
 

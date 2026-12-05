@@ -1,0 +1,64 @@
+﻿{
+  "name": "ensure_on_display",
+  "title": "Ensure on display",
+  "description": "Move a tracked window (or a ref’s window) back onto the virtual display, preserving size and clamping when it is larger. Semantic reads work off-screen, but screenshots, OCR, coordinate input, keyboard input, and clipboard copy still require on-display.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "ref": { "type": "string" },
+      "hwnd": { "type": "integer" },
+      "pid": { "type": "integer" },
+      "move": {
+        "type": "boolean",
+        "description": "Legacy alias: when mode is omitted, true means move and false means none."
+      },
+      "mode": {
+        "type": "string",
+        "enum": ["move", "restore", "none"],
+        "description": "move clamps onto the virtual display; restore applies the captured original placement; none only reports. Default derives from move."
+      },
+      "guard": {
+        "type": "boolean",
+        "description": "Enable per-window position guard for this tracked window."
+      },
+      "guard_ttl_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 3600000,
+        "description": "Optional guard TTL. 0 means no TTL."
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "pid": { "type": ["integer", "null"] },
+      "hwnd": { "type": ["integer", "null"] },
+      "ref": { "type": ["string", "null"] },
+      "on_display": { "type": ["boolean", "null"] },
+      "moved": { "type": ["boolean", "null"] },
+      "action": { "type": ["string", "null"] },
+      "display_index": { "type": ["integer", "null"] },
+      "bounds": { "type": ["object", "null"] },
+      "guard": { "type": ["boolean", "null"] },
+      "mode": { "type": ["string", "null"] },
+      "guard_ttl_ms": { "type": ["integer", "null"] },
+      "code": { "type": ["string", "null"] },
+      "message": { "type": ["string", "null"] }
+    },
+    "additionalProperties": true
+  },
+  "readOnly": false,
+  "destructive": false,
+  "timeoutMs": 15000,
+  "policy": {
+    "mutates": true,
+    "lease": "None",
+    "sessionRead": true,
+    "sessionWrite": false,
+    "bypassWriteLock": false,
+    "writeTimeoutMs": 30000
+  }
+}
+

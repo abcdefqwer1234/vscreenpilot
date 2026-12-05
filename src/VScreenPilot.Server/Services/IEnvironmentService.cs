@@ -8,6 +8,7 @@ namespace VScreenPilot.Services;
 internal interface IEnvironmentService
 {
     EnvironmentView Get(bool ensure);
+    EnvironmentView EnsureDisplay();
     ReleaseReport Release(ReleaseRequest request);
     JsonObject DescribeLease();
     bool ReleaseLease(string clientId);
@@ -25,8 +26,12 @@ internal sealed class EnvironmentToolService : IEnvironmentService
 
     public EnvironmentView Get(bool ensure) => _session.LifecycleOps.GetEnvironment(ensure);
 
+    public EnvironmentView EnsureDisplay() => _session.LifecycleOps.EnsureDisplay();
+
     public ReleaseReport Release(ReleaseRequest request) =>
-        _session.LifecycleOps.ReleaseEnvironment(request.KeepDisplay, request.OnDirty, request.AllowDataLoss);
+        _session.LifecycleOps.ReleaseEnvironment(
+            request.KeepDisplay, request.OnDirty, request.AllowDataLoss,
+            trigger: ReleaseTrigger.Release, closePolicyOverride: request.ClosePolicy);
 
     public JsonObject DescribeLease() => _session.Lease.Describe();
 

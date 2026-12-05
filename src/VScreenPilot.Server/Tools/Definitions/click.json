@@ -242,6 +242,27 @@
           "null"
         ],
         "additionalProperties": true
+      },
+      "hit_match": {
+        "type": [
+          "boolean",
+          "null"
+        ],
+        "description": "Always null for coordinate clicks: there is no target ref to compare against."
+      },
+      "bounds_source": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "Where the hit bounds came from: uia/window."
+      },
+      "dpi_scale": {
+        "type": [
+          "number",
+          "null"
+        ],
+        "description": "DPI scale of the clicked window (GetDpiForWindow / 96)."
       }
     },
     "additionalProperties": true

@@ -33,7 +33,6 @@ internal sealed class ElementInvokeOps
             return SelectByText(reference, selectText);
         }
 
-        DisplayInfo display = _host._apps.EnsureDisplay();
         ElementRefEntry probe = _host._state.Resolver.Require(reference);
 
         if (MsaaService.TryParse(probe.RuntimeId, out IntPtr msaaHwnd, out int msaaChildId))
@@ -41,14 +40,22 @@ internal sealed class ElementInvokeOps
             return InvokeMsaaElement(probe, msaaHwnd, msaaChildId, allowClick, allowDestructive);
         }
 
-        UiaElementHandle handle = _host._state.Resolver.Resolve(
-            reference, display, out ElementRefEntry entry, out bool refreshed);
+        UiaElementHandle handle = _host._state.Resolver.ResolveRead(
+            reference, out ElementRefEntry entry, out bool refreshed);
         bool handleTransferred = false;
 
         try
         {
             UiaElementInfo info = handle.Info;
             UiaInvokePattern mode = ParseInvokePattern(pattern);
+
+            if (string.Equals((pattern ?? string.Empty).Trim(), "focus", StringComparison.OrdinalIgnoreCase))
+            {
+                handle.Focus();
+                return new InvokeElementView(
+                    entry.Ref, "focus", null, null, null, refreshed, null,
+                    ElementPresenter.ToView(info, compact: true));
+            }
 
             if (!info.Enabled)
             {
@@ -65,7 +72,7 @@ internal sealed class ElementInvokeOps
 
             if (mode == UiaInvokePattern.Default)
             {
-                return InvokeDefaultAction(display, handle, entry, refreshed);
+                return InvokeDefaultAction(_host._apps.EnsureDisplay(), handle, entry, refreshed);
             }
 
             InvokeElementView? invoked = TryInvokeWithTimeout(
@@ -76,7 +83,7 @@ internal sealed class ElementInvokeOps
                 return invoked;
             }
 
-            return InvokeByMessageClick(display, info, entry, refreshed, allowClick);
+            return InvokeByMessageClick(_host._apps.EnsureDisplay(), info, entry, refreshed, allowClick);
         }
         finally
         {
@@ -282,9 +289,8 @@ internal sealed class ElementInvokeOps
     private InvokeElementView SelectByText(
         string reference, string selectText)
     {
-        DisplayInfo display = _host._apps.EnsureDisplay();
-        using UiaElementHandle handle = _host._state.Resolver.Resolve(
-            reference, display, out ElementRefEntry entry, out bool refreshed);
+        using UiaElementHandle handle = _host._state.Resolver.ResolveRead(
+            reference, out ElementRefEntry entry, out bool refreshed);
 
         if (!handle.Info.Enabled)
         {

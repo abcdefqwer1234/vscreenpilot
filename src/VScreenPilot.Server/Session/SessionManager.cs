@@ -29,6 +29,12 @@ internal sealed class SessionManager : IDisposable
     internal static readonly int VirtualWidth = HostOptions.DisplayWidth;
     internal static readonly int VirtualHeight = HostOptions.DisplayHeight;
     internal static readonly int VirtualRefresh = HostOptions.DisplayRefresh;
+    internal static readonly DisplayMode HostDisplayMode = HostOptions.DisplayMode switch
+    {
+        "physical" => DisplayMode.Physical,
+        "auto" => DisplayMode.Auto,
+        _ => DisplayMode.Virtual,
+    };
 
     internal readonly object _gate = new();
 
@@ -92,6 +98,7 @@ internal sealed class SessionManager : IDisposable
     internal ElementResolver _resolver = null!;
     internal ElementOperations _elements = null!;
     internal ScreenTextService _screenText = null!;
+    internal WindowPositionGuard PositionGuard = null!;
     internal ScreenCaptureService _capture = null!;
     internal CursorGuard? _cursorGuard;
     // 每调用一个异步流：并发工具不会互相清掉取消令牌（旧实现是单个字段）。
@@ -108,6 +115,14 @@ internal sealed class SessionManager : IDisposable
 
     internal void OnDisplayReady(DisplayInfo display)
     {
+        if (_display.EffectiveMode == DisplayMode.Physical)
+        {
+            // physical 模式不能把用户光标锁在主屏工作区里。
+            _cursorGuard?.Dispose();
+            _cursorGuard = null;
+            return;
+        }
+
         _cursorGuard?.Dispose();
         _cursorGuard = new CursorGuard(
             display, _log.Info, _log.Warn,
@@ -252,6 +267,14 @@ internal sealed class SessionManager : IDisposable
 
     internal DisplayInfo? VirtualDisplay => _display.State.VirtualDisplay;
 
+    internal string DisplayState => _display.DisplayState;
+
+    internal string DisplayModeName =>
+        _display.EffectiveMode == DisplayMode.Physical
+            ? "physical"
+            : _display.Mode == DisplayMode.Auto ? "auto" : "virtual";
+
+    internal bool DisplayReady => _display.DisplayReady;
     internal IReadOnlyList<TrackedApp> Apps => _apps.Snapshot();
 
     /// <summary>控制管道遍历 apps 时使用的稳定快照，避免与 launch/release 并发修改冲突。</summary>
@@ -275,6 +298,51 @@ internal sealed class SessionManager : IDisposable
 
 
     internal DisplayInfo EnsureEnvironmentFast() => _display.EnsureFast();
+
+    /// <summary>
+    /// 截图专用显示解析：默认快速失败；waitForDisplayMs>0 时最多等待指定时间，
+    /// 让显式恢复/自愈有机会完成。首次调用（尚未初始化）仍按需挂载。
+    /// </summary>
+    internal DisplayInfo EnsureEnvironmentForCapture(int waitForDisplayMs)
+    {
+        int waitMs = Math.Clamp(waitForDisplayMs, 0, 15_000);
+
+        if (_display.EffectiveMode == DisplayMode.Physical)
+        {
+            return _display.EnsureFast();
+        }
+
+        if (_display.TryGetReady(out DisplayInfo ready))
+        {
+            return ready;
+        }
+
+        if (!_display.State.Initialized)
+        {
+            // 首次截图没有现成工作区：保持原有按需挂载行为。
+            return _display.Ensure();
+        }
+
+        if (waitMs == 0)
+        {
+            throw _display.DisplayLostException();
+        }
+
+        Task<DisplayInfo> heal = Task.Run(() => _display.Ensure());
+
+        if (heal.Wait(waitMs))
+        {
+            return heal.GetAwaiter().GetResult();
+        }
+
+        _ = heal.ContinueWith(
+            task => _ = task.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted,
+            TaskScheduler.Default);
+
+        throw _display.DisplayLostException();
+    }
 
     internal DisplayInfo EnsureEnvironment() => _display.Ensure();
 

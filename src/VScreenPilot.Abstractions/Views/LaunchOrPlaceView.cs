@@ -22,6 +22,16 @@ public sealed record LaunchDialogView(
     [property: JsonPropertyName("title")] string Title,
     [property: JsonPropertyName("class")] string ClassName);
 
+public sealed record LaunchCandidateView(
+    [property: JsonPropertyName("hwnd")] long Hwnd,
+    [property: JsonPropertyName("pid")] int Pid,
+    [property: JsonPropertyName("class")] string ClassName,
+    [property: JsonPropertyName("title")] string Title,
+    [property: JsonPropertyName("child")] bool Child,
+    [property: JsonPropertyName("parent_pid")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? ParentPid);
+
 /// <summary>`launch_or_place_app` 的输出视图。</summary>
 public sealed record LaunchOrPlaceView(
     [property: JsonPropertyName("launched")] bool Launched,
@@ -81,4 +91,27 @@ public sealed record LaunchOrPlaceView(
     [JsonPropertyName("applied_bounds")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public OptionalBoundsView? AppliedBounds { get; init; }
+
+    /// <summary>放置是否真正生效；false 时 placement_error 给出原因。</summary>
+    [JsonPropertyName("placed")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Placed { get; init; }
+
+    [JsonPropertyName("placement_error")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PlacementError { get; init; }
+
+    /// <summary>候选窗口（包含子进程窗口）；即使没有选定主窗口也会返回。</summary>
+    [JsonPropertyName("candidate_windows")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<LaunchCandidateView>? CandidateWindows { get; init; }
+
+    /// <summary>选定的窗口是否属于启动进程的子进程（安装器常见）。</summary>
+    [JsonPropertyName("child")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Child { get; init; }
+
+    [JsonPropertyName("parent_pid")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ParentPid { get; init; }
 }

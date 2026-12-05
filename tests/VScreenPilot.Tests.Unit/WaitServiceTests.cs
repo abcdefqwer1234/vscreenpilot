@@ -40,7 +40,8 @@ public sealed class WaitServiceTests
                 _ => null,
                 () => new List<TrackedApp>(),
                 () => new HashSet<int>(),
-                null!),
+                null!,
+                _ => null),
             new WaitFrameContext(
                 (_, _, _, _, _) => null,
                 () => new JsonArray(),

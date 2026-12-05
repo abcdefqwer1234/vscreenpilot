@@ -23,6 +23,11 @@
       "allow_data_loss": {
         "type": "boolean",
         "description": "Required for on_dirty=force/discard when a tracked app may have unsaved content."
+      },
+      "close_policy": {
+        "type": "string",
+        "enum": ["never", "on_release", "on_disconnect", "on_daemon_exit"],
+        "description": "Override the per-app close policy for this release call. on_release closes started apps now; never/on_disconnect/on_daemon_exit keep them here."
       }
     }
   },

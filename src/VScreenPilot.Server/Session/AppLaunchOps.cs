@@ -27,7 +27,10 @@ internal sealed record LaunchRequest(
 /// <summary>launch_or_place_app 的行为选项。</summary>
 internal sealed record LaunchOptions(
     int WaitMs, bool NewInstance, bool EnsureDocument, bool Place = true, bool Maximize = true,
-    string OnNoWindow = "leave", string Lifecycle = "session", string Fit = "clamp");
+    string OnNoWindow = "leave", string Lifecycle = "session", string Fit = "clamp",
+    bool PositionGuard = false, bool? CloseOnRelease = null, bool Takeover = false,
+    bool AttachOnly = false, string? Ownership = null, string? ClosePolicy = null,
+    int PositionGuardTtlMs = 0);
 
 /// <summary>LaunchOps：AppLauncher 的拆分子集。</summary>
 internal sealed class AppLaunchOps
@@ -57,11 +60,11 @@ internal sealed class AppLaunchOps
         string fit = (request.Options.Fit ?? "clamp").Trim().ToLowerInvariant();
         int? pid = request.Pid;
 
-        if (onNoWindow is not ("leave" or "kill"))
+        if (onNoWindow is not ("leave" or "kill" or "fail"))
         {
             throw new ToolException(
                 "E_INVALID_ARG",
-                $"on_no_window 只能是 leave/kill（收到 {request.Options.OnNoWindow}）");
+                $"on_no_window 只能是 leave/kill/fail（收到 {request.Options.OnNoWindow}）");
         }
 
         if (fit is not ("clamp" or "keep"))
@@ -84,7 +87,10 @@ internal sealed class AppLaunchOps
                 stage: "validate");
         }
 
-        bool detached = lifecycle == "detached";
+        string ownership = ResolveOwnership(
+            request.Options.Ownership, request.Options.AttachOnly, lifecycle);
+        string closePolicy = ResolveClosePolicy(request.Options.ClosePolicy, ownership);
+        bool detached = lifecycle == "detached" || ownership == "detached";
 
         long? hwnd = request.Hwnd;
         var s = new LaunchState
@@ -102,10 +108,34 @@ internal sealed class AppLaunchOps
             Fit = fit,
             Pid = pid,
             TargetHwnd = hwnd,
+            PositionGuard = request.Options.PositionGuard,
+            Takeover = request.Options.Takeover,
+            AttachOnly = request.Options.AttachOnly,
+            Ownership = ownership,
+            ClosePolicy = closePolicy,
+            PositionGuardTtlMs = request.Options.PositionGuardTtlMs,
+            RequestedCloseOnRelease = request.Options.CloseOnRelease,
             UserForeground = WindowManager.GetForegroundWindow(),
         };
 
         ResolveTarget(s);
+
+        if (s.Window is not null)
+        {
+            TargetAccessPolicy.RequireAccessible(
+                s.Window.Pid, s.Window.Hwnd, "launch_or_place_app", "window");
+        }
+
+        if (s.LaunchedPid > 0)
+        {
+            s.CandidateWindows.AddRange(_core.WindowOps.CollectCandidateWindows(s.LaunchedPid));
+
+            if (s.Window is not null && s.Window.Pid != s.LaunchedPid)
+            {
+                s.ChildWindow = true;
+                s.ParentPid = ProcessTree.ParentOf(s.Window.Pid);
+            }
+        }
 
         // 无窗口是合法结果：控制台/启动器/静默安装器本来就没有主窗口。
         // 以前这里会杀进程树并抛 E_WINDOW_TIMEOUT，既误判又破坏长任务。
@@ -117,8 +147,13 @@ internal sealed class AppLaunchOps
         // 只有确实拿到窗口才挂载/校屏，避免为了跑一条控制台命令把虚拟屏挂起来。
         s.Display = _core._apps.EnsureDisplay();
         _core.LaunchFlowOps.TrackWindow(s);
-        PresentWindow(s);
-        _core.LaunchFlowOps.EnsureDocumentReady(s);
+
+        if (!s.AttachOnly)
+        {
+            PresentWindow(s);
+            _core.LaunchFlowOps.EnsureDocumentReady(s);
+        }
+
         return BuildView(s);
     }
 
@@ -388,20 +423,72 @@ internal sealed class AppLaunchOps
     }
 
 
+    internal static string ResolveOwnership(
+        string? ownership, bool attachOnly, string lifecycle) =>
+        NormalizeOwnership(ownership) ??
+        (attachOnly ? "attached" : lifecycle == "detached" ? "detached" : "managed");
+
+    internal static string? NormalizeOwnership(string? ownership)
+    {
+        if (string.IsNullOrWhiteSpace(ownership))
+        {
+            return null;
+        }
+
+        string normalized = ownership.Trim().ToLowerInvariant();
+
+        return normalized switch
+        {
+            "attached" or "managed" or "ephemeral" or "detached" => normalized,
+            _ => throw new ToolException(
+                "E_INVALID_ARG",
+                $"ownership 只能是 attached/managed/ephemeral/detached（收到 {ownership}）",
+                retryable: false,
+                stage: "validate"),
+        };
+    }
+
+    internal static string ResolveClosePolicy(string? closePolicy, string ownership)
+    {
+        if (!string.IsNullOrWhiteSpace(closePolicy))
+        {
+            string normalized = closePolicy.Trim().ToLowerInvariant();
+
+            return normalized switch
+            {
+                "never" or "on_release" or "on_disconnect" or "on_daemon_exit" => normalized,
+                _ => throw new ToolException(
+                    "E_INVALID_ARG",
+                    $"close_policy 只能是 never/on_release/on_disconnect/on_daemon_exit（收到 {closePolicy}）",
+                    retryable: false,
+                    stage: "validate"),
+            };
+        }
+
+        return ownership == "ephemeral" ? "on_disconnect" : "never";
+    }
+
     internal void PresentWindow(LaunchState s)
     {
         s.PreviousForeground = s.UserForeground;
 
+        bool dialog = WindowClassification.IsDialogWindow(
+            s.Window!.Hwnd, s.Tracked?.Hwnd ?? IntPtr.Zero);
+
+        bool placementSucceeded = true;
+
         if (s.Place)
         {
-            if (s.Maximize)
-            {
-                WindowManager.MoveAndMaximize(s.Window!.Hwnd, s.Display.X, s.Display.Y, s.Display.Width, s.Display.Height);
-            }
-            else
-            {
-                WindowManager.MoveResize(s.Window!.Hwnd, s.Display.X, s.Display.Y, s.Display.Width, s.Display.Height);
-            }
+            placementSucceeded = s.Maximize && !dialog
+                ? WindowManager.MoveAndMaximize(
+                    s.Window.Hwnd, s.Display.X, s.Display.Y, s.Display.Width, s.Display.Height)
+                : WindowManager.MoveResize(
+                    s.Window.Hwnd, s.Display.X, s.Display.Y, s.Display.Width, s.Display.Height);
+        }
+
+        if (dialog && s.Maximize)
+        {
+            s.Warnings.Add("dialog_not_maximized");
         }
 
         // 应用启动/会话恢复可能在稍后多次激活自己；同步归还一次，再持续观察一小段时间。
@@ -434,9 +521,15 @@ internal sealed class AppLaunchOps
 
             if (s.Tracked is not null)
             {
-                // clamp 后的尺寸必须写回跟踪信息，否则 release/崩溃恢复会还原成超屏尺寸。
-                s.Tracked.Placement = WindowManager.GetPlacement(s.Window.Hwnd);
-                s.Tracked.PlacementSaved = true;
+                // clamp 只更新当前窗口的 CurrentPlacement；OriginalPlacement 必须保持接管前的位置。
+                TrackedWindow window = s.Tracked.GetOrAddWindow(
+                    s.Window.Hwnd,
+                    s.Window.Title,
+                    s.Window.ClassName,
+                    dialog,
+                    s.Display.DeviceName);
+                window.CurrentPlacement = WindowManager.GetPlacement(s.Window.Hwnd);
+                window.CurrentSaved = true;
             }
 
             if (visibleAfter.Width > s.Display.Width || visibleAfter.Height > s.Display.Height)
@@ -447,6 +540,49 @@ internal sealed class AppLaunchOps
             else
             {
                 s.Warnings.Add($"窗口已缩到虚拟屏 {width}×{height} 内");
+            }
+        }
+
+        if (s.Place)
+        {
+            bool iconic = WindowManager.IsMinimized(s.Window.Hwnd);
+            bool onDisplay = AppWindowOps.IsOnDisplay(s.Display, s.Window.Hwnd);
+            bool maximizedOk = !s.Maximize || dialog || WindowManager.WaitForZoomed(
+                s.Window.Hwnd, TimeSpan.FromMilliseconds(200));
+
+            // 非最大化：只要窗口仍可见且在工作区内就算放置成功。
+            // 不能要求左上角精确等于工作区原点——很多应用会拒绝移动或自动约束位置。
+            s.Placed = !iconic && onDisplay && (s.Maximize && !dialog ? maximizedOk : true);
+
+            if (s.Place && !placementSucceeded && s.Placed == true)
+            {
+                s.Warnings.Add("SetWindowPos 返回失败，但窗口仍在工作区内；继续按当前位置操作");
+            }
+
+            if (s.Placed == false)
+            {
+                bool higher = AppWindowOps.IsTargetHigherIntegrity(s.Window.Pid);
+
+                // 打包版应用/启动期会拒绝第一次放置；稍后重试一次“归位”通常能成功。
+                // 只有同完整性目标才尝试，避免把 UIPI 失败伪装成成功。
+                if (!higher && TryMoveWindowOnDisplay(s.Display, s.Window))
+                {
+                    s.Placed = true;
+                    s.PlacementError = null;
+                    s.Warnings.Add("placement_fallback=ensure_on_display");
+                    s.After = WindowManager.FromHandle(s.Window.Hwnd) ?? s.After;
+                    (int Left, int Top, int Width, int Height) fallbackVisible =
+                        WindowManager.GetVisibleBounds(s.Window.Hwnd);
+                    s.RequestedBounds = ToOptionalBounds(fallbackVisible);
+                    s.AppliedBounds = s.RequestedBounds;
+                }
+                else
+                {
+                    s.PlacementError = higher ? "E_UIPI" : "E_TARGET_OFFSCREEN";
+                    s.Warnings.Add(higher
+                        ? "放置未生效：目标完整性高于服务端（UIPI）；使用相同权限代理或 elevated broker"
+                        : "放置未生效：窗口仍不在工作区（可能被应用/UIPI 拒绝）");
+                }
             }
         }
 
@@ -468,6 +604,57 @@ internal sealed class AppLaunchOps
             s.Warnings.Add(
                 "记事本可能恢复了上次会话的标签；请先用 snapshot 确认标题，或传 args 指定文件");
         }
+
+        if (s.Place && s.Placed == false)
+        {
+            var candidates = new JsonArray();
+
+            foreach (WindowInfo candidate in s.CandidateWindows.Take(16))
+            {
+                candidates.Add((JsonNode)new JsonObject
+                {
+                    ["hwnd"] = candidate.Hwnd.ToInt64(),
+                    ["pid"] = candidate.Pid,
+                    ["class"] = candidate.ClassName,
+                    ["title"] = candidate.Title,
+                    ["child"] = candidate.Pid != s.LaunchedPid,
+                });
+            }
+
+            throw new ToolException(
+                s.PlacementError!,
+                s.PlacementError == "E_UIPI"
+                    ? "放置未生效：目标完整性高于服务端（UIPI）"
+                    : "放置未生效：窗口仍不在工作区",
+                new JsonObject
+                {
+                    ["hwnd"] = s.Window.Hwnd.ToInt64(),
+                    ["pid"] = s.Window.Pid,
+                    ["requested"] = new JsonObject
+                    {
+                        ["x"] = s.Display.X,
+                        ["y"] = s.Display.Y,
+                        ["width"] = s.Display.Width,
+                        ["height"] = s.Display.Height,
+                    },
+                    ["applied"] = s.AppliedBounds is { } applied
+                        ? new JsonObject
+                        {
+                            ["x"] = applied.X,
+                            ["y"] = applied.Y,
+                            ["width"] = applied.Width,
+                            ["height"] = applied.Height,
+                        }
+                        : null,
+                    ["target_elevated"] = AppWindowOps.IsTargetHigherIntegrity(s.Window.Pid),
+                    ["candidate_windows"] = candidates,
+                },
+                retryable: false,
+                hint: s.PlacementError == "E_UIPI"
+                    ? "以相同权限运行代理，或使用 physical 模式 + 窄口 elevated broker/UIAccess"
+                    : "确认窗口不在最小化状态，或改用 attach_only/place=false 后再定位",
+                stage: "window");
+        }
     }
 
 
@@ -483,6 +670,65 @@ internal sealed class AppLaunchOps
         }
     }
 
+    /// <summary>
+    /// 放置失败后的兜底：等应用完成启动后最多重试 3 次，把窗口移/缩回工作区。
+    /// 与 ensure_on_display(move) 的行为一致，但不要求调用方再发一次工具调用。
+    /// </summary>
+    private static bool TryMoveWindowOnDisplay(DisplayInfo display, WindowInfo window)
+    {
+        if (window.Hwnd == IntPtr.Zero || !NativeMethods.IsWindow(window.Hwnd))
+        {
+            return false;
+        }
+
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (NativeMethods.IsZoomed(window.Hwnd))
+            {
+                // 最大化窗口先还原，否则 SetWindowPos 的尺寸/位置可能被窗口状态覆盖。
+                NativeMethods.ShowWindow(window.Hwnd, NativeMethods.SwRestore);
+                Thread.Sleep(60);
+            }
+
+            (int Left, int Top, int Width, int Height) visible =
+                WindowManager.GetVisibleBounds(window.Hwnd);
+
+            if (visible.Width <= 0 || visible.Height <= 0)
+            {
+                Thread.Sleep(200);
+                continue;
+            }
+
+            if (visible.Width > display.Width || visible.Height > display.Height)
+            {
+                WindowManager.MoveResize(
+                    window.Hwnd, display.X, display.Y,
+                    Math.Min(visible.Width, display.Width),
+                    Math.Min(visible.Height, display.Height));
+            }
+            else
+            {
+                int x = Math.Clamp(
+                    visible.Left, display.X,
+                    Math.Max(display.X, display.X + display.Width - visible.Width));
+                int y = Math.Clamp(
+                    visible.Top, display.Y,
+                    Math.Max(display.Y, display.Y + display.Height - visible.Height));
+                WindowManager.MoveTo(window.Hwnd, x, y);
+            }
+
+            Thread.Sleep(200);
+
+            if (AppWindowOps.IsOnDisplay(display, window.Hwnd) &&
+                !WindowManager.IsMinimized(window.Hwnd))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static OptionalBoundsView ToOptionalBounds(
         (int Left, int Top, int Width, int Height) bounds) =>
         bounds.Width <= 0 || bounds.Height <= 0
@@ -492,6 +738,51 @@ internal sealed class AppLaunchOps
     internal LaunchOrPlaceView BuildNoWindowView(LaunchState s)
     {
         int pid = s.Pid ?? s.LaunchedPid;
+
+        if (string.Equals(s.OnNoWindow, "fail", StringComparison.OrdinalIgnoreCase))
+        {
+            var candidates = new JsonArray();
+
+            foreach (WindowInfo candidate in s.CandidateWindows.Take(16))
+            {
+                candidates.Add((JsonNode)new JsonObject
+                {
+                    ["hwnd"] = candidate.Hwnd.ToInt64(),
+                    ["pid"] = candidate.Pid,
+                    ["class"] = candidate.ClassName,
+                    ["title"] = candidate.Title,
+                    ["child"] = candidate.Pid != s.LaunchedPid,
+                });
+            }
+
+            throw new ToolException(
+                "E_NO_WINDOW",
+                "目标进程没有可见窗口",
+                new JsonObject
+                {
+                    ["pid"] = pid,
+                    ["alive"] = s.Alive,
+                    ["exit_code"] = s.ExitCode,
+                    ["candidate_windows"] = candidates,
+                    ["next_action"] = s.Alive
+                        ? "wait_for(process) / get_processes，或稍后用 hwnd/pid 重新 attach"
+                        : "进程已退出；检查启动参数或日志",
+                },
+                retryable: false,
+                hint: "查看 candidate_windows；安装器引导器通常会拉起子进程 UI",
+                stage: "launch");
+        }
+
+        var candidateViews = s.CandidateWindows
+            .Take(16)
+            .Select(window => new LaunchCandidateView(
+                window.Hwnd.ToInt64(),
+                window.Pid,
+                window.ClassName,
+                window.Title,
+                window.Pid != s.LaunchedPid,
+                window.Pid == s.LaunchedPid ? null : ProcessTree.ParentOf(window.Pid)))
+            .ToList();
 
         return new LaunchOrPlaceView(
             s.Started,
@@ -515,6 +806,7 @@ internal sealed class AppLaunchOps
             Alive = s.Alive,
             ExitCode = s.ExitCode,
             Detached = s.Detached,
+            CandidateWindows = candidateViews.Count > 0 ? candidateViews : null,
         };
     }
 
@@ -526,6 +818,17 @@ internal sealed class AppLaunchOps
         {
             dialogs.Add(new LaunchDialogView(dialog.Hwnd.ToInt64(), dialog.Title, dialog.ClassName));
         }
+
+        var candidateViews = s.CandidateWindows
+            .Take(16)
+            .Select(window => new LaunchCandidateView(
+                window.Hwnd.ToInt64(),
+                window.Pid,
+                window.ClassName,
+                window.Title,
+                window.Pid != s.LaunchedPid,
+                window.Pid == s.LaunchedPid ? null : ProcessTree.ParentOf(window.Pid)))
+            .ToList();
 
         return new LaunchOrPlaceView(
             s.Started,
@@ -555,6 +858,11 @@ internal sealed class AppLaunchOps
             FitAdjusted = s.FitAdjusted,
             RequestedBounds = s.RequestedBounds,
             AppliedBounds = s.AppliedBounds,
+            Placed = s.Placed,
+            PlacementError = s.PlacementError,
+            CandidateWindows = candidateViews.Count > 0 ? candidateViews : null,
+            Child = s.ChildWindow ? true : null,
+            ParentPid = s.ParentPid,
         };
     }
 }

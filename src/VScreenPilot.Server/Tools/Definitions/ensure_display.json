@@ -1,0 +1,37 @@
+{
+  "name": "ensure_display",
+  "title": "Ensure Display",
+  "description": "Mount or heal the virtual display and return the refreshed environment. In physical mode this returns the primary work area without touching the VDD. This is a write tool; get_environment is read-only and never mounts the display implicitly.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "display_mode": { "type": "string" },
+      "display_state": { "type": "string" },
+      "display_ready": { "type": "boolean" },
+      "overall_ready": { "type": "boolean" },
+      "isolated": { "type": "boolean" },
+      "virtual_display": { "type": ["object", "null"], "additionalProperties": true },
+      "virtual_screen": { "type": ["object", "null"], "additionalProperties": true },
+      "work_area": { "type": ["object", "null"], "additionalProperties": true },
+      "desktop_bounds": { "type": ["object", "null"], "additionalProperties": true },
+      "client_id": { "type": ["string", "null"] }
+    },
+    "additionalProperties": true
+  },
+  "readOnly": false,
+  "destructive": false,
+  "timeoutMs": 30000,
+  "policy": {
+    "mutates": true,
+    "lease": "EnsureOption",
+    "sessionRead": true,
+    "sessionWrite": false,
+    "bypassWriteLock": false,
+    "writeTimeoutMs": 30000
+  }
+}

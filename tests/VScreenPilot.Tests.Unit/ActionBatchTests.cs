@@ -42,6 +42,47 @@ public sealed class ActionBatchTests
     }
 
     [Fact]
+    public void ForEachBindsItemAsAndCollectsPerIteration()
+    {
+        var handlers = new Dictionary<string, Func<JsonElement, ToolResponse>>(StringComparer.Ordinal)
+        {
+            ["find_element"] = _ => ToolResponse.Text(new System.Text.Json.Nodes.JsonObject
+            {
+                ["elements"] = new System.Text.Json.Nodes.JsonArray(
+                    new System.Text.Json.Nodes.JsonObject { ["ref"] = "e1" },
+                    new System.Text.Json.Nodes.JsonObject { ["ref"] = "e2" }),
+            }),
+            ["read_element"] = args => ToolResponse.Text(new System.Text.Json.Nodes.JsonObject
+            {
+                ["ref"] = args.GetProperty("ref").GetString(),
+            }),
+        };
+        var tools = new ActionTools(handlers, null);
+        using JsonDocument document = JsonDocument.Parse(
+            """
+            {
+              "steps": [
+                { "action": "find_element", "args": {}, "as": "objects" },
+                {
+                  "action": "read_element",
+                  "args": { "ref": "${obj.ref}" },
+                  "for_each": "${objects.elements}",
+                  "item_as": "obj",
+                  "collect": "props"
+                }
+              ]
+            }
+            """);
+
+        ToolResponse response = tools.RunActions(document.RootElement);
+
+        Assert.False(response.IsError);
+        Assert.Equal(2, response.StructuredContent!["collected"]!["props"]!.AsArray().Count);
+        Assert.Equal("e1", response.StructuredContent["collected"]!["props"]![0]!["result"]!["ref"]!.GetValue<string>());
+        Assert.Equal(2, response.StructuredContent["steps"]![1]!["result"]!["count"]!.GetValue<int>());
+    }
+
+    [Fact]
     public void DryRunValidatesRequiredArguments()
     {
         var registry = new ToolRegistry();

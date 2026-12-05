@@ -12,7 +12,7 @@ namespace VScreenPilot.Tests.Contract;
 /// </summary>
 public sealed class ToolSchemaSnapshotTests
 {
-    private const string BaselineToolCount = "30";
+    private const string BaselineToolCount = "41";
 
     // 0.4.0：新增 select_tab/close_tab/lease_input/run_actions/read_table，并扩展 find_element/click/click_ref/click_text。
     private const string BaselineDirectory = "0.4.0";

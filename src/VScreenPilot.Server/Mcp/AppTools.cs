@@ -24,7 +24,19 @@ internal sealed class AppTools
             Place = OptionalBool(arguments, "place", true),
             Maximize = OptionalBool(arguments, "maximize", true),
             OnNoWindow = OptionalString(arguments, "on_no_window") ?? "leave",
+            Lifecycle = OptionalString(arguments, "lifecycle") ?? "session",
+            Fit = OptionalString(arguments, "fit") ?? "clamp",
             Pid = OptionalNullableInt(arguments, "pid"),
             Hwnd = OptionalNullableLong(arguments, "hwnd"),
+            PositionGuard = OptionalBool(arguments, "position_guard", false),
+            Takeover = OptionalBool(arguments, "takeover", false),
+            AttachOnly = OptionalBool(arguments, "attach_only", false),
+            Ownership = OptionalString(arguments, "ownership"),
+            ClosePolicy = OptionalString(arguments, "close_policy"),
+            PositionGuardTtlMs = OptionalInt(arguments, "position_guard_ttl_ms", 0),
+            CloseOnRelease = arguments.TryGetProperty("close_on_release", out JsonElement close) &&
+                             close.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? close.GetBoolean()
+                : null,
         }));
 }

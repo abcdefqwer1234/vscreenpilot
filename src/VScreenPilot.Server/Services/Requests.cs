@@ -9,7 +9,10 @@ internal sealed record SnapshotRequest(
     bool IncludeValues,
     bool IncludeScreenshot,
     double Scale,
-    bool Annotate = false);
+    bool Annotate = false,
+    bool SemanticOnly = false,
+    string RootStrategy = "auto",
+    int? TimeBudgetMs = null);
 
 /// <summary>屏幕采集请求；只承载数据。</summary>
 internal sealed record CaptureRequest(
@@ -21,4 +24,5 @@ internal sealed record CaptureRequest(
     string? SavePath,
     bool StoreFrame,
     double? PreviewScale,
-    bool Clip = true);
+    bool Clip = true,
+    int WaitForDisplayMs = 0);

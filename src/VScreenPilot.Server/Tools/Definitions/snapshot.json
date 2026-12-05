@@ -43,6 +43,21 @@
       "include_values": {
         "type": "boolean",
         "description": "Include text/value of text controls. Default true."
+      },
+      "semantic_only": {
+        "type": "boolean",
+        "description": "Do not mount/require the virtual display; skips screenshot and only reads semantics."
+      },
+      "root_strategy": {
+        "type": "string",
+        "enum": ["auto", "main", "active_popup", "largest"],
+        "description": "Default auto: modal/owned dialog if present, otherwise the main window."
+      },
+      "time_budget_ms": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 60000,
+        "description": "Tree traversal budget. Default 3000."
       }
     }
   },
@@ -64,6 +79,31 @@
       "snapshot_id": {
         "type": [
           "string",
+          "null"
+        ]
+      },
+      "root_ref": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "root_reason": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "Why this root was selected: main/active_popup/largest/active_popup_toolwindow."
+      },
+      "semantic_only": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "on_display": {
+        "type": [
+          "boolean",
           "null"
         ]
       },

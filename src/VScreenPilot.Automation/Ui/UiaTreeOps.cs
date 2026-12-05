@@ -43,7 +43,7 @@ internal sealed class UiaTreeOps
         UiaElementHandle? rootHandle = null;
         var stopwatch = Stopwatch.StartNew();
         int depthLimit = Math.Clamp(maxDepth, 1, 10);
-        int nodeLimit = Math.Clamp(maxNodes, 1, 2000);
+        int nodeLimit = Math.Clamp(maxNodes, 1, 1024);
 
         try
         {
@@ -133,11 +133,36 @@ internal sealed class UiaTreeOps
             Nodes = 1,
         };
 
+    private bool HasChildren(IUIAutomationElement element)
+    {
+        IUIAutomationElementArray? children = null;
+
+        try
+        {
+            children = element.FindAllBuildCache(
+                TreeScope.TreeScope_Children, _core.TrueCondition, _core._elementCache);
+            return children is not null && children.Length > 0;
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+        finally
+        {
+            UiaElementFactoryOps.ReleaseElement(children);
+        }
+    }
+
     internal void BuildChildren(
         IUIAutomationElement element, UiaTreeNode node, int depth, TreeBuildState state)
     {
         if (depth > state.MaxDepth)
         {
+            if (HasChildren(element))
+            {
+                state.Truncate("max_depth");
+            }
+
             return;
         }
 
@@ -241,7 +266,16 @@ internal sealed class UiaTreeOps
             }
 
             var childNode = new UiaTreeNode { Info = info };
-            BuildChildren(child, childNode, depth + 1, state);
+
+            if (depth < state.MaxDepth)
+            {
+                BuildChildren(child, childNode, depth + 1, state);
+            }
+            else if (HasChildren(child))
+            {
+                // 叶子节点不算截断；只有确实还有更深子节点时才标记 max_depth。
+                state.Truncate("max_depth");
+            }
 
             if (state.InteractiveOnly && !IsInteresting(childNode))
             {

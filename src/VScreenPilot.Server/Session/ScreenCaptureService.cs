@@ -12,7 +12,7 @@ namespace VScreenPilot.Session;
 
 /// <summary>截图工具所需的最小宿主接口。</summary>
 internal sealed record ScreenCaptureContext(
-    Func<DisplayInfo> EnsureDisplay,
+    Func<int, DisplayInfo> EnsureDisplay,
     Func<int, int, int, int, (byte[] Bgra, int Width, int Height)> CaptureRegion,
     Func<byte[], int, int, int, int, string> StoreFrame,
     Func<string, string> ValidateSavePath);
@@ -38,7 +38,7 @@ internal sealed class ScreenCaptureService
     /// </summary>
     internal CaptureResult CaptureScreenEx(CaptureRequest request)
     {
-        DisplayInfo display = _host.EnsureDisplay();
+        DisplayInfo display = _host.EnsureDisplay(request.WaitForDisplayMs);
         var stopwatch = Stopwatch.StartNew();
 
         (int requestedLeft, int requestedTop, int requestedWidth, int requestedHeight) =

@@ -31,7 +31,8 @@ internal sealed class SnapshotToolService : ISnapshotService
             new SnapshotLimits(
                 request.MaxDepth, request.MaxNodes, request.InteractiveOnly, request.IncludeValues),
             new SnapshotOptions(
-                request.Pid, request.Scale, request.IncludeScreenshot, request.Annotate)));
+                request.Pid, request.Scale, request.IncludeScreenshot, request.Annotate,
+                request.SemanticOnly, request.RootStrategy, request.TimeBudgetMs)));
         return new SnapshotOutput(result.Data, result.Png, result.PreviewPng, result.PreviewMeta);
     }
 

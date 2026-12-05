@@ -80,12 +80,27 @@ internal sealed class UiaElementHandle : IDisposable
     public string? GetText(int maxChars = 65536) =>
         Dispatch(service => service.GetText(Element, maxChars));
 
+    public (string? Text, string? Source) GetTextWithSource(int maxChars = 65536) =>
+        Dispatch(service => service.GetTextWithSource(Element, maxChars));
+
     public string? GetValue() => Dispatch(service => service.GetValue(Element));
 
+    /// <summary>读取 Toggle/Selection/Expand 状态与模式集合。</summary>
+    public UiaElementObservation Observe() =>
+        Dispatch(service => service.ObserveElement(Element));
+
+    /// <summary>读取 LegacyIAccessible 的 value/name/description。</summary>
+    public UiaLegacyReadResult ReadLegacy() =>
+        Dispatch(service => service.ReadLegacy(Element));
+
+    public string? ReadStringProperty(int propertyId) =>
+        Dispatch(service => service.ReadStringProperty(Element, propertyId));
+
     public UiaFindResult FindDescendants(
-        string? name, UiaNameMatch nameMatch, string? controlType, string? automationId, int maxResults) =>
+        string? name, UiaNameMatch nameMatch, string? controlType, string? automationId,
+        int maxResults, bool useCache = true) =>
         Dispatch(service => service.FindDescendants(
-            Element, name, nameMatch, controlType, automationId, maxResults));
+            Element, name, nameMatch, controlType, automationId, maxResults, useCache));
 
     /// <summary>读取表格/网格；优先 GridPattern，回退 DataItem 树。</summary>
     public UiaTableData ReadTable(int maxRows, int maxCells, int rowStart = 0) =>
@@ -163,6 +178,9 @@ internal sealed class UiaService : IDisposable
     internal const int IsPasswordPropertyId = 30019;
     internal const int IsOffscreenPropertyId = 30022;
     internal const int ValuePropertyId = 30045;
+    internal const int HelpTextPropertyId = 30013;
+    internal const int ItemStatusPropertyId = 30026;
+    internal const int FullDescriptionPropertyId = 30159;
 
     internal const int InvokePatternId = 10000;
     internal const int ValuePatternId = 10002;
@@ -394,16 +412,20 @@ internal sealed class UiaService : IDisposable
 
     public UiaFindResult FindElementsDetailed(
         IntPtr hwnd, string? name, UiaNameMatch nameMatch,
-        string? controlType, string? automationId, int maxResults) =>
-        FindOps.FindElementsDetailed(hwnd, name, nameMatch, controlType, automationId, maxResults);
+        string? controlType, string? automationId, int maxResults, bool useCache = true) =>
+        FindOps.FindElementsDetailed(
+            hwnd, name, nameMatch, controlType, automationId, maxResults, useCache);
 
     public UiaFindResult FindDescendants(
         IUIAutomationElement root, string? name, UiaNameMatch nameMatch,
-        string? controlType, string? automationId, int maxResults) =>
-        FindOps.FindDescendants(root, name, nameMatch, controlType, automationId, maxResults);
+        string? controlType, string? automationId, int maxResults, bool useCache = true) =>
+        FindOps.FindDescendants(
+            root, name, nameMatch, controlType, automationId, maxResults, useCache);
 
     public UiaElementHandle? FindByRuntimeId(IntPtr hwnd, string runtimeId) =>
         LocateOps.FindByRuntimeId(hwnd, runtimeId);
+
+    public UiaElementHandle? GetRootHandle(IntPtr hwnd) => FindOps.GetRootHandle(hwnd);
 
     public UiaElementInfo? GetFocusedElement() => LocateOps.GetFocusedElement();
 
@@ -437,5 +459,18 @@ internal sealed class UiaService : IDisposable
     public string? GetText(IUIAutomationElement element, int maxChars = 65536) =>
         TextOps.GetText(element, maxChars);
 
+    public (string? Text, string? Source) GetTextWithSource(
+        IUIAutomationElement element, int maxChars = 65536) =>
+        TextOps.GetTextWithSource(element, maxChars);
+
     public string? GetValue(IUIAutomationElement element) => TextOps.GetValue(element);
+
+    public UiaElementObservation ObserveElement(IUIAutomationElement element) =>
+        Patterns.Observe(element);
+
+    public UiaLegacyReadResult ReadLegacy(IUIAutomationElement element) =>
+        Patterns.ReadLegacy(element);
+
+    public string? ReadStringProperty(IUIAutomationElement element, int propertyId) =>
+        Patterns.ReadStringProperty(element, propertyId);
 }

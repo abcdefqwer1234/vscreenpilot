@@ -1,0 +1,43 @@
+<Project>
+
+  <!--
+    PaddleOCRSharp 的 Native 依赖包 Paddle.Runtime.win_x64 在 nuspec 里声明了
+    exclude="Build,Analyzers"，导致它的 build/*.targets 不会自动导入，原生 DLL
+    （paddle_inference/mkldnn/opencv 等）不会复制到输出目录。这里显式补一份，
+    同时覆盖 build 输出与 publish 目录。
+  -->
+  <PropertyGroup>
+    <PaddleRuntimeDir>$(NuGetPackageRoot)paddle.runtime.win_x64\3.3.0.1\build\win_x64\</PaddleRuntimeDir>
+    <PaddleOcrSharpDir>$(NuGetPackageRoot)paddleocrsharp\*\build\ytLib\</PaddleOcrSharpDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(PaddleRuntimeDir)*.*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Visible>false</Visible>
+    </None>
+    <None Include="$(PaddleOcrSharpDir)*.*">
+      <Link>%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Visible>false</Visible>
+    </None>
+    <None Include="$(PaddleOcrSharpDir)inference\**\*.*">
+      <Link>inference\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Visible>false</Visible>
+    </None>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="$(NuGetPackageRoot)paddleocrsharp\*\LICENSE">
+      <Link>LICENSE-PaddleOCRSharp.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Visible>false</Visible>
+    </None>
+  </ItemGroup>
+
+</Project>

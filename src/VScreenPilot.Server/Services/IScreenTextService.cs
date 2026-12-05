@@ -24,5 +24,8 @@ internal sealed class ScreenTextToolService : IScreenTextService
             request.Query,
             request.MaxLines,
             request.Upscale,
-            request.OnOutOfBoundsClip));
+            request.OnOutOfBoundsClip,
+            request.Mode,
+            request.Lang,
+            request.Joiner));
 }

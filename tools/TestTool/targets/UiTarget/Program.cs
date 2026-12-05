@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Text.Json;
 using System.Windows.Forms;
@@ -9,12 +10,26 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        string logPath = args.Length > 0
-            ? args[0]
-            : Path.Combine(AppContext.BaseDirectory, "uitarget.json");
+        string mode = args.FirstOrDefault(arg => arg.StartsWith("--mode=", StringComparison.Ordinal))
+                          ?.Substring("--mode=".Length)
+                      ?? "default";
+        string logPath = args.FirstOrDefault(arg => !arg.StartsWith("--", StringComparison.Ordinal))
+                         ?? Path.Combine(AppContext.BaseDirectory, "uitarget.json");
+        int rows = int.TryParse(
+            args.FirstOrDefault(arg => arg.StartsWith("--rows=", StringComparison.Ordinal))
+                ?.Substring("--rows=".Length),
+            out int parsedRows)
+            ? Math.Clamp(parsedRows, 1, 500)
+            : 30;
 
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+
+        if (mode != "default")
+        {
+            Application.Run(BuildGridTarget(mode, rows));
+            return;
+        }
 
         var form = new Form
         {
@@ -64,4 +79,279 @@ internal static class Program
         form.Controls.AddRange(new Control[] { input, count, opt, submit, modal, result, canvas });
         Application.Run(form);
     }
+
+    /// <summary>
+    /// 属性网格靶标：property-grid（两列 ListView）、whole-row（单列整行）、
+    /// label-value（Label+TextBox 表格）、datagrid（DataGridView）。
+    /// </summary>
+    private static Form BuildGridTarget(string mode, int rows)
+    {
+        var form = new Form
+        {
+            Text = $"VSP {mode}",
+            Width = 640,
+            Height = 520,
+            StartPosition = FormStartPosition.CenterScreen,
+        };
+
+        switch (mode)
+        {
+            case "real-property-grid":
+            {
+                var grid = new PropertyGrid
+                {
+                    Name = "realPropertyGrid",
+                    Left = 20,
+                    Top = 20,
+                    Width = 560,
+                    Height = 440,
+                    PropertySort = PropertySort.NoSort,
+                    HelpVisible = false,
+                    ToolbarVisible = false,
+                    SelectedObject = new DynamicPropertyBag(rows),
+                };
+                form.Controls.Add(grid);
+                break;
+            }
+
+            case "reveal-grid":
+            {
+                var list = new ListView
+                {
+                    Name = "revealGrid",
+                    Left = 20,
+                    Top = 20,
+                    Width = 560,
+                    Height = 440,
+                    View = View.Details,
+                    FullRowSelect = true,
+                    GridLines = true,
+                    MultiSelect = false,
+                };
+                list.Columns.Add("Property", 180);
+                list.Columns.Add("Value", 320);
+
+                for (int index = 1; index <= rows; index++)
+                {
+                    list.Items.Add(new ListViewItem($"Prop{index}"));
+                }
+
+                var editor = new TextBox
+                {
+                    Name = "editor",
+                    Left = 202,
+                    Top = 20,
+                    Width = 318,
+                    Visible = false,
+                };
+
+                list.SelectedIndexChanged += (_, _) =>
+                {
+                    if (list.SelectedIndices.Count == 0)
+                    {
+                        editor.Visible = false;
+                        return;
+                    }
+
+                    int index = list.SelectedIndices[0];
+                    ListViewItem item = list.Items[index];
+                    Rectangle bounds = list.GetItemRect(index);
+                    editor.AccessibleName = item.Text;
+                    editor.Text = $"Value{index + 1}";
+                    editor.Bounds = new Rectangle(
+                        list.Left + bounds.Left + 182,
+                        list.Top + bounds.Top,
+                        318,
+                        Math.Max(20, bounds.Height));
+                    editor.Visible = true;
+                    editor.BringToFront();
+                };
+
+                form.Controls.Add(list);
+                form.Controls.Add(editor);
+                break;
+            }
+
+            case "property-grid":
+            case "whole-row":
+            {
+                var list = new ListView
+                {
+                    Name = "propertyGrid",
+                    Left = 20,
+                    Top = 20,
+                    Width = 560,
+                    Height = 440,
+                    View = View.Details,
+                    FullRowSelect = true,
+                    GridLines = true,
+                };
+
+                if (mode == "property-grid")
+                {
+                    list.Columns.Add("Name", 180);
+                    list.Columns.Add("Value", 320);
+                }
+                else
+                {
+                    list.Columns.Add("Property", 540);
+                }
+
+                for (int index = 1; index <= 30; index++)
+                {
+                    var item = new ListViewItem(
+                        mode == "property-grid" ? $"Prop{index}" : $"Prop{index}\tValue{index}");
+
+                    if (mode == "property-grid")
+                    {
+                        item.SubItems.Add($"Value{index}");
+                    }
+
+                    list.Items.Add(item);
+                }
+
+                form.Controls.Add(list);
+                break;
+            }
+
+            case "label-value":
+            {
+                var table = new TableLayoutPanel
+                {
+                    Name = "labelValueGrid",
+                    Left = 20,
+                    Top = 20,
+                    Width = 560,
+                    Height = 440,
+                    ColumnCount = 2,
+                    RowCount = 30,
+                    AutoScroll = true,
+                };
+                table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180));
+                table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+                for (int index = 1; index <= 30; index++)
+                {
+                    table.Controls.Add(
+                        new Label
+                        {
+                            Name = $"label{index}",
+                            Text = $"Prop{index}",
+                            AutoSize = true,
+                        },
+                        0,
+                        index - 1);
+                    table.Controls.Add(
+                        new TextBox
+                        {
+                            Name = $"value{index}",
+                            Text = $"Value{index}",
+                            Width = 320,
+                        },
+                        1,
+                        index - 1);
+                }
+
+                form.Controls.Add(table);
+                break;
+            }
+
+            case "datagrid":
+            {
+                var grid = new DataGridView
+                {
+                    Name = "dataGrid",
+                    Left = 20,
+                    Top = 20,
+                    Width = 560,
+                    Height = 440,
+                    AllowUserToAddRows = false,
+                    ReadOnly = true,
+                };
+                grid.Columns.Add("name", "Name");
+                grid.Columns.Add("value", "Value");
+
+                for (int index = 1; index <= 30; index++)
+                {
+                    grid.Rows.Add($"Prop{index}", $"Value{index}");
+                }
+
+                form.Controls.Add(grid);
+                break;
+            }
+
+            default:
+                throw new ArgumentOutOfRangeException(
+                    nameof(mode),
+                    mode,
+                    "支持 default/property-grid/whole-row/label-value/datagrid/real-property-grid/reveal-grid");
+        }
+
+        return form;
+    }
+}
+
+/// <summary>动态属性包：让测试靶标可以在不生成 500 个 C# 属性的情况下提供大网格。</summary>
+internal sealed class DynamicPropertyBag : ICustomTypeDescriptor
+{
+    private readonly PropertyDescriptorCollection _properties;
+
+    public DynamicPropertyBag(int count)
+    {
+        _properties = new PropertyDescriptorCollection(
+            Enumerable.Range(1, count).Select(index => (PropertyDescriptor)new DynamicPropertyDescriptor(index))
+                .ToArray());
+    }
+
+    public AttributeCollection GetAttributes() => AttributeCollection.Empty;
+
+    public string? GetClassName() => nameof(DynamicPropertyBag);
+
+    public string? GetComponentName() => nameof(DynamicPropertyBag);
+
+    public TypeConverter? GetConverter() => null;
+
+    public EventDescriptor? GetDefaultEvent() => null;
+
+    public PropertyDescriptor? GetDefaultProperty() => null;
+
+    public object? GetEditor(Type editorBaseType) => null;
+
+    public EventDescriptorCollection GetEvents() => EventDescriptorCollection.Empty;
+
+    public EventDescriptorCollection GetEvents(Attribute[]? attributes) => EventDescriptorCollection.Empty;
+
+    public PropertyDescriptorCollection GetProperties() => _properties;
+
+    public PropertyDescriptorCollection GetProperties(Attribute[]? attributes) => _properties;
+
+    public object? GetPropertyOwner(PropertyDescriptor? pd) => this;
+}
+
+internal sealed class DynamicPropertyDescriptor : PropertyDescriptor
+{
+    private readonly int _index;
+
+    public DynamicPropertyDescriptor(int index)
+        : base($"Prop{index}", null) => _index = index;
+
+    public override Type ComponentType => typeof(DynamicPropertyBag);
+
+    public override bool IsReadOnly => false;
+
+    public override Type PropertyType => typeof(string);
+
+    public override bool CanResetValue(object component) => false;
+
+    public override object? GetValue(object? component) => $"Value{_index}";
+
+    public override void ResetValue(object component)
+    {
+    }
+
+    public override void SetValue(object? component, object? value)
+    {
+    }
+
+    public override bool ShouldSerializeValue(object component) => false;
 }

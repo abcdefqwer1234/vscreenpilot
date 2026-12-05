@@ -53,6 +53,22 @@ internal static class Bootstrap
         using var log = new LogRing();
         ConfigureTraceLog(log, profile);
 
+        string? displayModeFlag = GetOption(args, "--display-mode");
+
+        if (!string.IsNullOrWhiteSpace(displayModeFlag))
+        {
+            string normalized = displayModeFlag.Trim().ToLowerInvariant();
+
+            if (normalized is not ("virtual" or "physical" or "auto"))
+            {
+                Console.Error.WriteLine(
+                    $"--display-mode 只能是 virtual/physical/auto（收到 {displayModeFlag}）");
+                return 2;
+            }
+
+            Environment.SetEnvironmentVariable("VSP_DISPLAY_MODE", normalized);
+        }
+
         string? cliCommand = GetOption(args, "--cli");
         bool cliRequested = args.Any(arg =>
             string.Equals(arg, "--cli", StringComparison.OrdinalIgnoreCase) ||
@@ -76,6 +92,24 @@ internal static class Bootstrap
             return modesExit.Value;
         }
 
+        if (cliNeedsLocalSession)
+        {
+            using var localMutex = new MutexGuard();
+            int? localBusy = AcquireMutexOrWait(localMutex, profile, log, allowScript);
+
+            if (localBusy is not null)
+            {
+                return localBusy.Value;
+            }
+
+            return RunLocalSession(args, cliCommand!, log, localMutex, allowScript);
+        }
+
+        if (!HasFlag(args, "--legacy-mcp"))
+        {
+            return RunFrontend(profile, log, allowScript, readOnly);
+        }
+
         int? proxyExit = RunProxy(profile, allowScript);
         if (proxyExit is not null)
         {
@@ -95,9 +129,23 @@ internal static class Bootstrap
             return busyExit.Value;
         }
 
-        return cliNeedsLocalSession
-            ? RunLocalSession(args, cliCommand!, log, mutex, allowScript)
-            : RunHost(args, profile, log, mutex, allowScript, readOnly);
+        return RunHost(args, profile, log, mutex, allowScript, readOnly);
+    }
+
+    private static int RunFrontend(
+        string profile, LogRing log, bool allowScript, bool readOnly)
+    {
+        InstanceRegistry.ClearStopIntent(profile);
+        var frontend = new McpFrontend(profile, log, allowScript, readOnly);
+
+        try
+        {
+            return frontend.RunAsync(input: null, output: null).GetAwaiter().GetResult();
+        }
+        finally
+        {
+            frontend.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
     }
 
     private static void ConfigureTraceLog(LogRing log, string profile) =>
@@ -118,8 +166,60 @@ internal static class Bootstrap
         return 2;
     }
 
+    private static int RunBroker(
+        string[] args, string profile, LogRing log, bool allowScript)
+    {
+        if (!Elevation.IsProcessElevated() && !HasFlag(args, "--allow-unelevated-broker"))
+        {
+            Console.Error.WriteLine(
+                "VScreenPilot: --elevated-broker 需要管理员权限；普通调试可加 --allow-unelevated-broker");
+            return 1;
+        }
+
+        // broker 只操作物理工作区，不申请 VDD；否则会与主 daemon 抢机器级显示设备。
+        Environment.SetEnvironmentVariable("VSP_DISPLAY_MODE", "physical");
+        Environment.SetEnvironmentVariable("VSP_NO_WARMUP", "1");
+        Environment.SetEnvironmentVariable("VSP_BROKER_SERVER", "1");
+        Environment.SetEnvironmentVariable("VSP_BROKER_PIPE", string.Empty);
+
+        using var mutex = new MutexGuard();
+
+        if (!mutex.TryAcquire($"VScreenPilot_Broker_{profile}", out string? error))
+        {
+            Console.Error.WriteLine($"VScreenPilot: broker 无法启动 ({error})");
+            return 3;
+        }
+
+        using var job = new JobObject();
+        var stateStore = new StateStore(log);
+        using var session = new SessionManager(log, stateStore, job, allowScript);
+        SessionWiring.Wire(session, log);
+        using var server = new VScreenPilot.Ipc.BrokerServer(session, log, profile);
+
+        try
+        {
+            return server.Run();
+        }
+        catch (Exception exception)
+        {
+            log.Error("broker 运行失败", exception);
+            Console.Error.WriteLine($"VScreenPilot: broker 运行失败: {exception.Message}");
+            return 1;
+        }
+    }
+
     private static int? TryRunModes(string[] args, bool allowScript, string profile, LogRing log)
     {
+        if (HasFlag(args, "--elevated-broker"))
+        {
+            return RunBroker(args, profile, log, allowScript);
+        }
+
+        if (HasFlag(args, "--recover-display"))
+        {
+            return DisplayRecovery.Run(log);
+        }
+
         if (HasFlag(args, "--doctor"))
         {
             return DoctorReportBuilder.Run(log, allowScript, profile);

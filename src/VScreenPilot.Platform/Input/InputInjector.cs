@@ -164,7 +164,7 @@ internal static class InputInjector
         return typed;
     }
 
-    public static void PressKeys(string keys, bool allowSystemKeys = false)
+    public static void PressKeys(string keys, bool allowSystemKeys = false, int holdMs = 0)
     {
         SystemKeyGuard.ThrowIfBlocked(keys, allowSystemKeys);
 
@@ -222,6 +222,15 @@ internal static class InputInjector
         }
 
         AddKey(inputs, mainKey, extended, up: false);
+
+        if (holdMs > 0)
+        {
+            // 按住主键再释放：供长按/自动重复场景；修饰键保持按下。
+            Send(inputs);
+            inputs.Clear();
+            Thread.Sleep(Math.Clamp(holdMs, 1, 10_000));
+        }
+
         AddKey(inputs, mainKey, extended, up: true);
 
         for (int i = modifiers.Count - 1; i >= 0; i--)

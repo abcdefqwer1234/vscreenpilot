@@ -35,11 +35,11 @@ internal sealed class SnapshotSectionOps
 
 
     internal UiaTreeResult BuildTree(
-        IntPtr hwnd, int depth, int nodes, bool interactiveOnly,
+        IntPtr hwnd, int depth, int nodes, bool interactiveOnly, int timeBudgetMs,
         out bool emptyRetried, out bool effectiveInteractiveOnly)
     {
         UiaTreeResult result = _core._state.Uia.BuildTree(
-            new UiTreeRequest(hwnd, string.Empty, depth, interactiveOnly, nodes, TimeBudgetMs: 3000),
+            new UiTreeRequest(hwnd, string.Empty, depth, interactiveOnly, nodes, TimeBudgetMs: timeBudgetMs),
             _core._capture.CancellationProbe());
 
         emptyRetried = false;
@@ -52,7 +52,7 @@ internal sealed class SnapshotSectionOps
             Thread.Sleep(200);
 
             UiaTreeResult retry = _core._state.Uia.BuildTree(
-                new UiTreeRequest(hwnd, string.Empty, Math.Max(depth, 4), false, nodes, TimeBudgetMs: 3000),
+                new UiTreeRequest(hwnd, string.Empty, Math.Max(depth, 4), false, nodes, TimeBudgetMs: timeBudgetMs),
                 _core._capture.CancellationProbe());
 
             if (retry.Root is not null && retry.Nodes > result.Nodes)

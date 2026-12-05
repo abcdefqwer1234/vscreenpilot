@@ -1,4 +1,5 @@
 using VScreenPilot.Interop;
+using VScreenPilot.Platform.Windows;
 
 namespace VScreenPilot.Apps;
 
@@ -12,6 +13,9 @@ internal sealed class TrackedApp
 
     /// <summary>哪个 MCP 客户端拥有该窗口；单客户端旧行为默认为 c0。</summary>
     public string OwnerClientId { get; set; } = "c0";
+    public string OwnershipState { get; set; } = "attached";
+    public long OwnerLastSeen { get; set; }
+    public int OwnerProxyPid { get; set; }
 
     /// <summary>崩溃恢复认领用的短哈希（cwd + roots）；不匹配时不自动认领。</summary>
     public string ClientKey { get; init; } = string.Empty;
@@ -23,6 +27,7 @@ internal sealed class TrackedApp
 
     public string ContentExePath { get; set; } = string.Empty;
     public IntPtr Hwnd { get; set; }
+    public bool IsDialogRoot { get; set; }
     public string Title { get; set; } = string.Empty;
     public bool StartedProcess { get; init; }
     public DateTime StartedAt { get; init; } = DateTime.UtcNow;
@@ -31,10 +36,53 @@ internal sealed class TrackedApp
     public bool Owned { get; set; }
 
     public bool CloseWindowOnRelease { get; set; }
+    public string ClosePolicy { get; set; } = "never";
     public bool DedicatedProcess { get; set; }
     public string? TempProfile { get; init; }
     public NativeMethods.WINDOWPLACEMENT Placement { get; set; }
     public bool PlacementSaved { get; set; }
+
+    /// <summary>持续守护：窗口被应用搬出虚拟屏时自动移回。</summary>
+    public bool PositionGuard { get; set; }
+    public long PositionGuardUntil { get; set; }
+
+    /// <summary>按窗口保存 placement；对话框单独记录，不覆盖主窗口。</summary>
+    public List<TrackedWindow> Windows { get; } = new();
+
+    public TrackedWindow GetOrAddWindow(
+        IntPtr hwnd, string title, string className, bool isDialog, string device)
+    {
+        TrackedWindow? existing = Windows.FirstOrDefault(window => window.Hwnd == hwnd);
+
+        if (existing is not null)
+        {
+            existing.Title = title;
+            existing.ClassName = className;
+            existing.IsDialog |= isDialog;
+            existing.Alive = true;
+            return existing;
+        }
+
+        var window = new TrackedWindow
+        {
+            Hwnd = hwnd,
+            Title = title,
+            ClassName = className,
+            IsDialog = isDialog,
+            Alive = true,
+        };
+        window.CaptureOriginal(WindowManager.GetPlacement(hwnd), device);
+        Windows.Add(window);
+        return window;
+    }
+
+    public TrackedWindow? FindWindow(IntPtr hwnd) =>
+        Windows.FirstOrDefault(window => window.Hwnd == hwnd);
+
+    public void RemoveDeadWindows()
+    {
+        Windows.RemoveAll(window => !NativeMethods.IsWindow(window.Hwnd));
+    }
 
     /// <summary>detached：进程生命周期不挂在本会话的 Job Object 上，release/daemon 退出不杀。</summary>
     public bool Detached { get; set; }

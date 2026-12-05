@@ -18,12 +18,12 @@ public sealed class ToolPolicyTests
     }
 
     [Fact]
-    public void CatalogHasExactly30UniqueTools()
+    public void CatalogHasExactly40UniqueTools()
     {
         ToolRegistry catalog = BuildCatalog();
 
-        Assert.Equal(30, catalog.Count);
-        Assert.Equal(30, catalog.All.Select(item => item.Name).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(41, catalog.Count);
+        Assert.Equal(41, catalog.All.Select(item => item.Name).Distinct(StringComparer.Ordinal).Count());
     }
 
     [Fact]

@@ -26,15 +26,16 @@ internal sealed class ElementKeyboardValueOps
     public ElementKeyboardValueOps(ElementOperations host) => _host = host;
     internal SetElementValueView SetElementValueByKeyboard(ElementWriteRequest request)
     {
+        DisplayInfo display = request.Display ?? _host._apps.EnsureDisplay();
         (TrackedApp app, string effectiveMode, bool replace) = ResolveKeyboardTarget(
-            request.Display, request.Entry, request.Handle, request.Mode, request.AllowDestructive);
+            display, request.Entry, request.Handle, request.Mode, request.AllowDestructive);
 
         IntPtr previous = WindowManager.GetForegroundWindow();
         _host._focus.PauseFocusGuard();
 
         try
         {
-            EnsureForegroundAndFocus(app, request.Handle, request.Display, request.Entry);
+            EnsureForegroundAndFocus(app, request.Handle, display, request.Entry);
 
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
             PrepareInput(replace, effectiveMode, request.Handle, request.Value);

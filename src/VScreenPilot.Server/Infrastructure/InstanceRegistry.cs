@@ -19,7 +19,8 @@ internal sealed class InstanceRegistry
         public int Pid { get; set; }
         public string StartedAt { get; set; } = string.Empty;
         public string Cwd { get; set; } = string.Empty;
-        public string Version { get; set; } = string.Empty;
+        public string? Version { get; set; } = string.Empty;
+        public string VersionSource { get; set; } = "process";
         public bool Elevated { get; set; }
         public string Profile { get; set; } = "default";
         public string Mutex { get; set; } = string.Empty;
@@ -27,6 +28,14 @@ internal sealed class InstanceRegistry
         public string CtlPipe { get; set; } = string.Empty;
         public string DisplayDevice { get; set; } = string.Empty;
         public bool Ready { get; set; }
+        public string LastHeartbeat { get; set; } = string.Empty;
+        public int CrashCount { get; set; }
+        public string LastError { get; set; } = string.Empty;
+
+        /// <summary>true 表示进程正在退出；registry 保留到进程真正退出或 stale TTL。</summary>
+        public bool Stopping { get; set; }
+        public string StoppingSince { get; set; } = string.Empty;
+        public string LastExit { get; set; } = string.Empty;
 
         public JsonObject ToJson() => new()
         {
@@ -34,6 +43,7 @@ internal sealed class InstanceRegistry
             ["started_at"] = StartedAt,
             ["cwd"] = Cwd,
             ["version"] = Version,
+            ["version_source"] = VersionSource,
             ["elevated"] = Elevated,
             ["profile"] = Profile,
             ["mutex"] = Mutex,
@@ -41,6 +51,12 @@ internal sealed class InstanceRegistry
             ["ctl_pipe"] = CtlPipe,
             ["display_device"] = DisplayDevice,
             ["ready"] = Ready,
+            ["last_heartbeat"] = LastHeartbeat,
+            ["crash_count"] = CrashCount,
+            ["last_error"] = LastError,
+            ["stopping"] = Stopping,
+            ["stopping_since"] = StoppingSince,
+            ["last_exit"] = LastExit,
         };
 
         public static Entry? FromJson(JsonNode? node)
@@ -55,7 +71,8 @@ internal sealed class InstanceRegistry
                 Pid = json["pid"]?.GetValue<int>() ?? 0,
                 StartedAt = json["started_at"]?.GetValue<string>() ?? string.Empty,
                 Cwd = json["cwd"]?.GetValue<string>() ?? string.Empty,
-                Version = json["version"]?.GetValue<string>() ?? string.Empty,
+                Version = json["version"]?.GetValue<string>(),
+                VersionSource = json["version_source"]?.GetValue<string>() ?? "registry",
                 Elevated = json["elevated"]?.GetValue<bool>() ?? false,
                 Profile = json["profile"]?.GetValue<string>() ?? "default",
                 Mutex = json["mutex"]?.GetValue<string>() ?? string.Empty,
@@ -63,6 +80,12 @@ internal sealed class InstanceRegistry
                 CtlPipe = json["ctl_pipe"]?.GetValue<string>() ?? string.Empty,
                 DisplayDevice = json["display_device"]?.GetValue<string>() ?? string.Empty,
                 Ready = json["ready"]?.GetValue<bool>() ?? false,
+                LastHeartbeat = json["last_heartbeat"]?.GetValue<string>() ?? string.Empty,
+                CrashCount = json["crash_count"]?.GetValue<int>() ?? 0,
+                LastError = json["last_error"]?.GetValue<string>() ?? string.Empty,
+                Stopping = json["stopping"]?.GetValue<bool>() ?? false,
+                StoppingSince = json["stopping_since"]?.GetValue<string>() ?? string.Empty,
+                LastExit = json["last_exit"]?.GetValue<string>() ?? string.Empty,
             };
         }
     }
@@ -91,6 +114,51 @@ internal sealed class InstanceRegistry
 
     public string? FilePath => _path;
 
+    private static string InstanceDirectory() => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "VScreenPilot", "instances");
+
+    private static string StopIntentPath(string profile) =>
+        Path.Combine(InstanceDirectory(), $"{profile}.stop");
+
+    public static void MarkStopIntent(string profile)
+    {
+        try
+        {
+            Directory.CreateDirectory(InstanceDirectory());
+            File.WriteAllText(StopIntentPath(profile), DateTimeOffset.UtcNow.ToString("O"));
+        }
+        catch (Exception exception)
+        {
+            LogSink.Debug($"忽略异常: {exception.Message}");
+        }
+    }
+
+    public static bool HasStopIntent(string profile)
+    {
+        try
+        {
+            return File.Exists(StopIntentPath(profile));
+        }
+        catch (Exception exception)
+        {
+            LogSink.Debug($"忽略异常: {exception.Message}");
+            return false;
+        }
+    }
+
+    public static void ClearStopIntent(string profile)
+    {
+        try
+        {
+            File.Delete(StopIntentPath(profile));
+        }
+        catch (Exception exception)
+        {
+            LogSink.Debug($"忽略异常: {exception.Message}");
+        }
+    }
+
     public Entry? Read()
     {
         Entry? entry = ReadFile(_path);
@@ -101,6 +169,56 @@ internal sealed class InstanceRegistry
         }
 
         return entry is not null && IsLive(entry.Pid, entry.StartedAt) ? entry : null;
+    }
+
+    /// <summary>读取原始登记（即使进程已死）；用于启动时判断上一次是否异常退出。</summary>
+    public Entry? ReadRaw() => ReadFile(_path) ?? ReadStateFallback();
+
+    /// <summary>
+    /// 新 daemon 启动时写登记：如果上一次登记进程已不存活，则累计 crash_count 并保留 last_error。
+    /// </summary>
+    public Entry StartSession(string profile)
+    {
+        CleanupStaleStopping(profile);
+        Entry? previous = ReadRaw();
+        Entry entry = Create(profile, ready: false);
+
+        bool previousAlive = previous is not null &&
+                             previous.Pid != Environment.ProcessId &&
+                             IsLive(previous.Pid, previous.StartedAt);
+        entry.CrashCount = NextCrashCount(previous, previousAlive);
+
+        if (previous is not null && entry.CrashCount > 0)
+        {
+            entry.LastError = previous.LastError;
+        }
+
+        Write(entry);
+        return entry;
+    }
+
+    internal static int NextCrashCount(Entry? previous, bool previousAlive)
+    {
+        if (previous is null || previous.Pid <= 0 || previousAlive)
+        {
+            return 0;
+        }
+
+        return previous.CrashCount + 1;
+    }
+
+    /// <summary>异常退出/清理失败时记录 last_error；下次启动读取。</summary>
+    public void RecordError(string message)
+    {
+        Entry? entry = ReadFile(_path);
+
+        if (entry is null)
+        {
+            return;
+        }
+
+        entry.LastError = message;
+        Write(entry);
     }
 
     public void Write(Entry entry)
@@ -150,6 +268,47 @@ internal sealed class InstanceRegistry
         }
     }
 
+    /// <summary>
+    /// 清理上次留下的 stopping 登记：pid 已死，或 stopping_since 超过 TTL。
+    /// 不能让 E_INSTANCE_BUSY 永久指向一个已经退出的进程。
+    /// </summary>
+    public static void CleanupStaleStopping(string profile, TimeSpan? ttl = null)
+    {
+        try
+        {
+            var registry = new InstanceRegistry(profile);
+            Entry? entry = registry.ReadRaw();
+
+            if (entry is null || !entry.Stopping)
+            {
+                return;
+            }
+
+            bool alive = IsLive(entry.Pid, entry.StartedAt);
+            TimeSpan maxAge = ttl ?? TimeSpan.FromSeconds(60);
+            bool stale = !alive;
+
+            if (alive &&
+                DateTimeOffset.TryParse(entry.StoppingSince, out DateTimeOffset since) &&
+                DateTimeOffset.UtcNow - since > maxAge)
+            {
+                stale = true;
+            }
+
+            if (!stale || registry._path is null)
+            {
+                return;
+            }
+
+            LogSink.Debug($"清理 stale stopping registry: pid={entry.Pid} alive={alive}");
+            File.Delete(registry._path);
+        }
+        catch (Exception exception)
+        {
+            LogSink.Debug($"忽略异常: {exception.Message}");
+        }
+    }
+
     public static Entry Create(string profile, bool ready)
     {
         using Process process = Process.GetCurrentProcess();
@@ -171,6 +330,7 @@ internal sealed class InstanceRegistry
             StartedAt = started,
             Cwd = Environment.CurrentDirectory,
             Version = BuildInfo.Version,
+            VersionSource = "process",
             Elevated = Elevation.IsProcessElevated(),
             Profile = profile,
             Mutex = $@"Global\{Profile.MutexName(profile)}",
@@ -279,7 +439,8 @@ internal sealed class InstanceRegistry
                 Profile = profile,
                 Mutex = $@"Global\{Profile.MutexName(profile)}",
                 DisplayDevice = ParseDisplayDevice(root),
-                Version = "0.1.0-or-older",
+                Version = null,
+                VersionSource = "state",
                 Ready = false,
             };
         }
@@ -340,7 +501,8 @@ internal sealed class InstanceRegistry
                     ? device.GetString() ?? string.Empty
                     : string.Empty,
                 Ready = false,
-                Version = "0.1.0-or-older",
+                Version = null,
+                VersionSource = "state",
             };
         }
         catch (Exception exception)

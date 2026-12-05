@@ -17,6 +17,8 @@ internal static class PipeNames
 
     public static string Ctl(string profile) => $"VScreenPilot-ctl-{profile}-{SidHash()}";
 
+    public static string Broker(string profile) => $"VScreenPilot-broker-{profile}-{SidHash()}";
+
     private static string SidHash()
     {
         try

@@ -35,7 +35,7 @@ internal sealed record ElementWriteRequest
     public UiaElementHandle Handle { get; init; } = null!;
     public ElementRefEntry Entry { get; init; } = null!;
     public UiaElementInfo Info { get; init; } = null!;
-    public DisplayInfo Display { get; init; } = null!;
+    public DisplayInfo? Display { get; init; }
     public string Value { get; init; } = string.Empty;
     public bool Refreshed { get; init; }
     public string? Mode { get; init; }
@@ -51,7 +51,6 @@ internal sealed class ElementValueOps
     public SetElementValueView SetElementValue(
         string reference, string value, bool allowKeyboard, string? mode = null, bool allowDestructive = false)
     {
-        DisplayInfo display = _host._apps.EnsureDisplay();
         ElementRefEntry probe = _host._state.Resolver.Require(reference);
 
         if (MsaaService.TryParse(probe.RuntimeId, out IntPtr msaaHwnd, out int msaaChildId))
@@ -61,7 +60,7 @@ internal sealed class ElementValueOps
                 new ElementValueRequest(reference, value, allowKeyboard, mode, allowDestructive));
         }
 
-        return SetUiaValue(display, new ElementValueRequest(reference, value, allowKeyboard, mode, allowDestructive));
+        return SetUiaValue(new ElementValueRequest(reference, value, allowKeyboard, mode, allowDestructive));
     }
 
     private SetElementValueView SetMsaaValue(MsaaTarget target, ElementValueRequest request)
@@ -167,11 +166,12 @@ internal sealed class ElementValueOps
             strictVerify: false, paceMs: 0, target: null);
     }
 
-    private SetElementValueView SetUiaValue(DisplayInfo display, ElementValueRequest request)
+    private SetElementValueView SetUiaValue(ElementValueRequest request)
     {
-        using UiaElementHandle handle = _host._state.Resolver.Resolve(
-            request.Reference, display, out ElementRefEntry entry, out bool refreshed);
+        using UiaElementHandle handle = _host._state.Resolver.ResolveRead(
+            request.Reference, out ElementRefEntry entry, out bool refreshed);
         UiaElementInfo info = handle.Info;
+        DisplayInfo? display = null;
 
         EnsureWritable(entry, info);
 
@@ -181,6 +181,7 @@ internal sealed class ElementValueOps
 
         if (effectiveMode is "append" or "replace")
         {
+            display = _host._apps.EnsureDisplay();
             return _host.KeyboardValueOps.SetElementValueByKeyboard(
                 BuildWriteRequest((handle, entry, info, display, refreshed), request, effectiveMode));
         }
@@ -275,7 +276,7 @@ internal sealed class ElementValueOps
     }
 
     private static ElementWriteRequest BuildWriteRequest(
-        (UiaElementHandle Handle, ElementRefEntry Entry, UiaElementInfo Info, DisplayInfo Display, bool Refreshed) target,
+        (UiaElementHandle Handle, ElementRefEntry Entry, UiaElementInfo Info, DisplayInfo? Display, bool Refreshed) target,
         ElementValueRequest request,
         string? effectiveMode) =>
         new()

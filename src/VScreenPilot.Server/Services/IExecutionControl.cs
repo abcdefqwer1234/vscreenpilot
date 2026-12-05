@@ -14,4 +14,5 @@ internal interface IExecutionControl
     CancellationTokenSource? CurrentCancellationSource { get; }
     void PauseFocusGuard(int leaseMs = 0);
     void ExtendLease(string clientId, int durationMs);
+    void TouchOwner(string clientId);
 }

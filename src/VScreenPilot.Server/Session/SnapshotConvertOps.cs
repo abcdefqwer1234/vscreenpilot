@@ -67,7 +67,11 @@ internal sealed class SnapshotConvertOps
             ScreenshotUri: null,
             ScreenshotResourceUri: null,
             ScreenshotError: null,
-            ScreenshotPreview: preview);
+            ScreenshotPreview: preview,
+            RootReason: data["root_reason"]?.GetValue<string>(),
+            SemanticOnly: data["semantic_only"]?.GetValue<bool>(),
+            OnDisplay: data["on_display"]?.GetValue<bool>(),
+            BlockedReason: data["blocked_reason"]?.GetValue<string>());
     }
 
     internal JsonObject ConvertTreeNode(UiaTreeNode node, IntPtr hwnd, ref string rootRef)

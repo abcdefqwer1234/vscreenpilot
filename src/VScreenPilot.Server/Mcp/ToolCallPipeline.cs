@@ -95,7 +95,14 @@ internal sealed class ToolCallPipeline
             return ToolResultMapper.ToResult(unknown);
         }
 
-        if (_readOnly && !AllowsReadOnly(tool))
+        JsonElement arguments = ToArguments(context.Params?.Arguments);
+
+        if (_readOnly)
+        {
+            arguments = ToolReadOnlyPolicy.NormalizeForReadOnly(tool, arguments);
+        }
+
+        if (_readOnly && !AllowsReadOnly(tool, arguments))
         {
             ToolResponse denied = ToolResponse.Error(
                 "E_READ_ONLY",
@@ -123,7 +130,6 @@ internal sealed class ToolCallPipeline
             return ToolResultMapper.ToResult(limited);
         }
 
-        JsonElement arguments = ToArguments(context.Params?.Arguments);
         string? argumentSummary = McpTelemetry.SummarizeArguments(arguments);
 
         try
@@ -142,10 +148,8 @@ internal sealed class ToolCallPipeline
             tool, arguments, context, requestId, argumentSummary, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>只读会话仍允许观察：标注只读的工具，以及 snapshot/capture_screen/get_environment。</summary>
-    private static bool AllowsReadOnly(ToolDescriptor tool) =>
-        tool.ReadOnly ||
-        tool.Name is "snapshot" or "capture_screen" or "get_environment";
+    private bool AllowsReadOnly(ToolDescriptor tool, JsonElement arguments) =>
+        ToolReadOnlyPolicy.Allows(tool, arguments, _tools);
 
     private async Task<CallToolResult> ExecuteToolAsync(
         ToolDescriptor tool,

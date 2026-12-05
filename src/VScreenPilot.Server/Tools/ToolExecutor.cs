@@ -74,9 +74,10 @@ internal sealed class ToolExecutor
 
         try
         {
-            state.HandlerTask = await StartInvocationAsync(tool, context, policy, state).ConfigureAwait(false);
+            int timeoutMs = ResolveTimeoutMs(tool, context.Arguments);
+            state.HandlerTask = await StartInvocationAsync(tool, context, policy, state, timeoutMs).ConfigureAwait(false);
 
-            ToolResponse response = await AwaitHandlerAsync(tool, context, state).ConfigureAwait(false);
+            ToolResponse response = await AwaitHandlerAsync(tool, context, state, timeoutMs).ConfigureAwait(false);
 
             return CompleteResponse(
                 new ToolCallOutcome(tool, context, policy, epoch),
@@ -106,10 +107,11 @@ internal sealed class ToolExecutor
     }
 
     private async Task<Task<ToolResponse>> StartInvocationAsync(
-        ToolDescriptor tool, ToolContext context, ToolPolicy policy, ToolInvocationState state)
+        ToolDescriptor tool, ToolContext context, ToolPolicy policy, ToolInvocationState state,
+        int timeoutMs)
     {
         (state.Lease, state.ScreenLease, state.CallCts) =
-            await BeginInvocation(tool, context, policy).ConfigureAwait(false);
+            await BeginInvocation(tool, context, policy, timeoutMs).ConfigureAwait(false);
 
         // 长任务至少给一次“已开始/已完成”进度，客户端不会以为调用挂死。
         _progress?.Invoke(0, 1, "started");
@@ -127,18 +129,18 @@ internal sealed class ToolExecutor
     }
 
     private async Task<ToolResponse> AwaitHandlerAsync(
-        ToolDescriptor tool, ToolContext context, ToolInvocationState state)
+        ToolDescriptor tool, ToolContext context, ToolInvocationState state, int timeoutMs)
     {
         try
         {
             return await state.HandlerTask!
-                .WaitAsync(TimeSpan.FromMilliseconds(tool.TimeoutMs), context.CancellationToken)
+                .WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), context.CancellationToken)
                 .ConfigureAwait(false);
         }
         catch (TimeoutException)
         {
             TimeoutOutcome outcome = BuildTimeoutOutcome(
-                tool, state.HandlerTask!, state.Lease, state.ScreenLease, state.CallCts);
+                tool, state.HandlerTask!, state.Lease, state.ScreenLease, state.CallCts, timeoutMs);
             state.Apply(outcome.PendingLease, outcome.PendingScreenLease, outcome.CtsTransferred);
             return outcome.Response;
         }
@@ -160,6 +162,19 @@ internal sealed class ToolExecutor
             .SetRequestId(context.RequestId);
         _trace(tool.Name, context.RequestId, context.ArgumentSummary, stopwatch.Elapsed.TotalMilliseconds, response);
         return response;
+    }
+
+    /// <summary>run_actions 允许用 total_timeout_ms 覆盖工具级超时（上限 10 分钟）。</summary>
+    private static int ResolveTimeoutMs(ToolDescriptor tool, JsonElement arguments)
+    {
+        if (tool.Name == "run_actions" &&
+            arguments.TryGetProperty("total_timeout_ms", out JsonElement value) &&
+            value.TryGetInt32(out int requested))
+        {
+            return Math.Clamp(requested, 1000, 600_000);
+        }
+
+        return tool.TimeoutMs;
     }
 
     private void CleanupInvocation(
@@ -210,13 +225,14 @@ internal sealed class ToolExecutor
     }
 
     private async Task<(WriteScheduler.Lease? Lease, IDisposable? ScreenLease, CancellationTokenSource CallCts)>
-        BeginInvocation(ToolDescriptor tool, ToolContext context, ToolPolicy policy)
+        BeginInvocation(ToolDescriptor tool, ToolContext context, ToolPolicy policy, int timeoutMs)
     {
         WriteScheduler.Lease? lease = null;
         IDisposable? screenLease = null;
         CancellationTokenSource? callCts = null;
 
         string clientId = context.Client?.Id ?? "c0";
+        context.Control.TouchOwner(clientId);
         TimeSpan wait = TimeSpan.FromMilliseconds(policy.WriteTimeoutMs);
 
         try
@@ -239,7 +255,7 @@ internal sealed class ToolExecutor
             }
 
             callCts = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
-            callCts.CancelAfter(tool.TimeoutMs);
+            callCts.CancelAfter(timeoutMs);
             context.Control.SetCancellation(callCts);
 
             return (lease, screenLease, callCts);
@@ -293,7 +309,8 @@ internal sealed class ToolExecutor
         Task<ToolResponse> handlerTask,
         WriteScheduler.Lease? lease,
         IDisposable? screenLease,
-        CancellationTokenSource? callCts)
+        CancellationTokenSource? callCts,
+        int timeoutMs)
     {
         // 写锁不释放：卡住的 handler 仍在操作 UI，不能让另一个写操作重叠。
         if (lease is not null)
@@ -324,11 +341,11 @@ internal sealed class ToolExecutor
                 _ => pendingScreenLease.Dispose(), TaskScheduler.Default);
         }
 
-        _log.Warn($"工具 {tool.Name} 超过 {tool.TimeoutMs}ms 未完成，已请求取消");
+        _log.Warn($"工具 {tool.Name} 超过 {timeoutMs}ms 未完成，已请求取消");
         var response = ToolResponse.Error(
             "E_TIMEOUT",
-            $"工具 {tool.Name} 超过 {tool.TimeoutMs}ms 未完成",
-            new JsonObject { ["tool"] = tool.Name, ["timeout_ms"] = tool.TimeoutMs },
+            $"工具 {tool.Name} 超过 {timeoutMs}ms 未完成",
+            new JsonObject { ["tool"] = tool.Name, ["timeout_ms"] = timeoutMs },
             retryable: true,
             hint: "可重试；若持续超时，先保存再 release_environment{on_dirty:\"force\",allow_data_loss:true} 重置会话",
             stage: "tool");

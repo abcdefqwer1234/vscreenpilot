@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using VScreenPilot.Interop;
 using VScreenPilot.Platform.Interop;
 using VScreenPilot.Platform.Logging;
 
@@ -320,6 +321,116 @@ public static class DisplayTopology
             Win32.GetSystemMetrics(Win32.SmYVirtualScreen),
             Win32.GetSystemMetrics(Win32.SmCxVirtualScreen),
             Win32.GetSystemMetrics(Win32.SmCyVirtualScreen));
+    }
+
+    /// <summary>
+    /// 主屏工作区（不含任务栏），用于 physical 模式。取不到时回退到主屏几何。
+    /// 这是“可操作区域”，不是整个桌面并集。
+    /// </summary>
+    public static WorkAreaInfo PrimaryWorkArea()
+    {
+        DisplayInfo? primary = FindPrimary();
+
+        if (NativeMethods.SystemParametersInfoW(
+                NativeMethods.SpiGetWorkArea, 0, out NativeMethods.RECT workArea, 0) &&
+            workArea.Right > workArea.Left && workArea.Bottom > workArea.Top)
+        {
+            return new WorkAreaInfo(
+                workArea.Left,
+                workArea.Top,
+                workArea.Right - workArea.Left,
+                workArea.Bottom - workArea.Top,
+                primary?.Dpi ?? 96,
+                primary?.DeviceName ?? string.Empty);
+        }
+
+        return primary is null
+            ? new WorkAreaInfo(0, 0, Math.Max(1, Win32.GetSystemMetrics(Win32.SmCxScreen)),
+                Math.Max(1, Win32.GetSystemMetrics(Win32.SmCyScreen)), 96, string.Empty)
+            : new WorkAreaInfo(primary.X, primary.Y, primary.Width, primary.Height, primary.Dpi, primary.DeviceName);
+    }
+
+    /// <summary>物理工作区快照。</summary>
+    public sealed record WorkAreaInfo(int X, int Y, int Width, int Height, uint Dpi, string Device);
+
+    /// <summary>
+    /// 枚举指定显示器的可用模式。只用于诊断/降级候选；参数校验范围
+    /// （800–3840）不代表驱动实际支持这些模式。
+    /// </summary>
+    public static IReadOnlyList<string> EnumerateModes(string? deviceName)
+    {
+        return EnumerateModeInfos(deviceName)
+            .Select(mode => $"{mode.Width}x{mode.Height}@{mode.Frequency}")
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(item => item, StringComparer.OrdinalIgnoreCase)
+            .Take(64)
+            .ToList();
+    }
+
+    /// <summary>枚举可用模式（数值），用于请求模式失败后的回退选择。</summary>
+    public static IReadOnlyList<(int Width, int Height, int Frequency)> EnumerateModeInfos(string? deviceName)
+    {
+        if (string.IsNullOrWhiteSpace(deviceName))
+        {
+            return [];
+        }
+
+        var modes = new List<(int Width, int Height, int Frequency)>();
+
+        for (uint index = 0; index < 256; index++)
+        {
+            var mode = NewDevMode();
+
+            if (!Win32.EnumDisplaySettingsW(deviceName, (int)index, ref mode))
+            {
+                break;
+            }
+
+            if (mode.dmPelsWidth <= 0 || mode.dmPelsHeight <= 0)
+            {
+                continue;
+            }
+
+            var entry = (mode.dmPelsWidth, mode.dmPelsHeight, mode.dmDisplayFrequency);
+
+            if (!modes.Contains(entry))
+            {
+                modes.Add(entry);
+            }
+        }
+
+        return modes;
+    }
+
+    /// <summary>
+    /// 请求模式不可用时的回退：优先当前 attached 模式，其次选面积/比例最接近的可用模式。
+    /// 返回 null 表示没有任何可用模式。
+    /// </summary>
+    public static (int Width, int Height, int Frequency)? PickFallbackMode(
+        string? deviceName, int requestedWidth, int requestedHeight, int requestedRefresh)
+    {
+        DisplayInfo? current = FindParsecDisplayByDevice(deviceName);
+
+        if (current is { Width: > 0, Height: > 0 })
+        {
+            return (current.Width, current.Height,
+                current.Frequency > 0 ? current.Frequency : requestedRefresh);
+        }
+
+        IReadOnlyList<(int Width, int Height, int Frequency)> modes = EnumerateModeInfos(deviceName);
+
+        if (modes.Count == 0)
+        {
+            return null;
+        }
+
+        double requestedRatio = requestedHeight <= 0 ? 1.0 : (double)requestedWidth / requestedHeight;
+
+        return modes
+            .OrderBy(mode => Math.Abs((double)mode.Width / mode.Height - requestedRatio))
+            .ThenBy(mode => Math.Abs(mode.Width - requestedWidth) + Math.Abs(mode.Height - requestedHeight))
+            .ThenByDescending(mode => (long)mode.Width * mode.Height)
+            .First();
     }
 
     private static uint GetDpi(int x, int y)

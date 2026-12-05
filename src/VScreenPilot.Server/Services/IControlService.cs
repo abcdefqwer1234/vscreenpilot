@@ -15,4 +15,7 @@ internal interface IControlService
     void DropClientRefs(string clientId);
     EnvironmentView EnsureEnvironment();
     DisplayInfo? VirtualDisplay { get; }
+    string DisplayState { get; }
+    string DisplayMode { get; }
+    bool DisplayReady { get; }
 }

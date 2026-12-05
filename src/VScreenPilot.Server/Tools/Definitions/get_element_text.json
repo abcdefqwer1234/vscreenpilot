@@ -13,6 +13,10 @@
         "type": "integer",
         "minimum": 1,
         "maximum": 65536
+      },
+      "allow_clipboard": {
+        "type": "boolean",
+        "description": "When all semantic providers fail, copy the element and read the clipboard."
       }
     },
     "required": [

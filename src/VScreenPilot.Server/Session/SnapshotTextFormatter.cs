@@ -12,8 +12,15 @@ internal static class SnapshotTextFormatter
     public static string Render(JsonObject root, bool includeValues, int maxChars = 24000)
     {
         var builder = new StringBuilder(Math.Min(maxChars, 8192));
-        Walk(root, 0, includeValues, builder, maxChars);
-        return builder.ToString();
+        bool complete = Walk(root, 0, includeValues, builder, maxChars);
+        string text = builder.ToString();
+
+        if (!complete)
+        {
+            text += "\n[truncated: max_chars; use get_ui_tree(time_budget_ms=..., cursor=...) or raise max_nodes]";
+        }
+
+        return text;
     }
 
     private static bool Walk(

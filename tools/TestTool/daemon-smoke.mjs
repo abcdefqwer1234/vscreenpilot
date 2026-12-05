@@ -36,13 +36,34 @@ async function daemonCrashCase() {
   try {
     await a.start();
     await b.start();
+    // 前端按需拉起 daemon：先触发一次只读工具调用，registry 才有活跃实例。
+    await a.call('get_environment', {});
+    await b.call('get_environment', {});
     const status = await getStatus(env);
     check('daemon crash: 两个客户端已连接', status.clients === 2, String(status.clients));
 
     process.kill(status.pid);
-    const exit = await Promise.race([b.exit, sleep(8000).then(() => 'timeout')]);
-    check('daemon crash: B 退出 3', exit === 3, String(exit));
-    check('daemon crash: B 有明确 stderr', b.stderr.includes('共享实例已断开'), b.stderr);
+    const alive = await Promise.race([b.exit.then(() => 'exited'), sleep(1500).then(() => 'alive')]);
+    check('daemon crash: 前端存活并自动重连', alive === 'alive', String(alive));
+
+    // 只读工具允许自动重试：daemon 应在下一次调用前被重新拉起。
+    let recovered = { ok: false, code: 'not_called' };
+    for (let attempt = 0; attempt < 5 && !recovered.ok; attempt++) {
+      recovered = await b.call('get_environment', {});
+      if (!recovered.ok) await sleep(500);
+    }
+    check('daemon crash: 只读工具自动恢复', recovered.ok, recovered.code ?? '');
+
+    let statusAfter = null;
+    for (let attempt = 0; attempt < 5 && statusAfter === null; attempt++) {
+      statusAfter = await getStatus(env).catch(() => null);
+      if (statusAfter === null) await sleep(500);
+    }
+    check(
+      'daemon crash: crash_count 已记录',
+      (statusAfter?.crash_count ?? 0) >= 1,
+      JSON.stringify(statusAfter),
+    );
   } finally {
     try { await a.stop(); } catch {}
     try { await b.stop(); } catch {}
@@ -58,10 +79,11 @@ async function proxyCrashCase() {
   try {
     await a.start();
     await b.start();
+    await a.call('get_environment', {});
     a.child.kill();
     await sleep(1000);
     const listed = await b.request('tools/list', {}, 5000).catch(() => null);
-    check('proxy crash: B 仍可用', listed?.result?.tools?.length === 30,
+    check('proxy crash: B 仍可用', listed?.result?.tools?.length === 40,
       String(listed?.result?.tools?.length));
   } finally {
     try { await a.stop(); } catch {}

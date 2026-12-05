@@ -21,7 +21,8 @@ namespace VScreenPilot.Session;
 
 /// <summary>get_ui_tree 的入参。</summary>
 internal sealed record UiTreeOptions(
-    int? MaxDepth, bool? InteractiveOnly, int? MaxNodes, string? Root, int? Pid);
+    int? MaxDepth, bool? InteractiveOnly, int? MaxNodes, string? Root, int? Pid,
+    int? TimeBudgetMs = null, string? Cursor = null, string RootStrategy = "auto");
 
 internal delegate JsonObject ConvertTreeNodeHandler(UiaTreeNode node, IntPtr hwnd, ref string rootRef);
 
@@ -72,6 +73,8 @@ internal sealed record ElementFocusContext(
     Func<TrackedApp, bool> EnsureForeground,
     Action PauseFocusGuard,
     Action ResumeFocusGuard,
+    Action PauseCursor,
+    Action ResumeCursor,
     Action<IntPtr> RestoreForeground);
 
 internal sealed partial class ElementOperations
@@ -96,6 +99,7 @@ internal sealed partial class ElementOperations
         InvokeOps = new ElementInvokeOps(this);
         ValueOps = new ElementValueOps(this);
         KeyboardValueOps = new ElementKeyboardValueOps(this);
+        _values = new ElementValueReader(state.Uia);
         _state = state;
         _snapshot = snapshot;
         _apps = apps;
@@ -109,19 +113,35 @@ internal sealed partial class ElementOperations
         int depth = Math.Clamp(options.MaxDepth ?? 3, 1, 10);
         int nodes = Math.Clamp(options.MaxNodes ?? 300, 1, Math.Min(1024, _state.RefCapacity));
         bool interactive = options.InteractiveOnly ?? true;
-        string? root = options.Root;
+        bool offsetCursor = !string.IsNullOrWhiteSpace(options.Cursor) &&
+                            int.TryParse(options.Cursor, out _);
+        string? root = offsetCursor ? options.Root : (options.Cursor ?? options.Root);
         int? pid = options.Pid;
         int effectiveNodes = nodes;
 
-        (IntPtr hwnd, string rootRuntimeId, UiTreeView? early) = ResolveRoot(root, pid, nodes, format);
+        (IntPtr hwnd, string rootRuntimeId, UiTreeView? early, string rootReason) =
+            ResolveRoot(root, pid, nodes, format, options.RootStrategy);
 
         if (early is not null)
         {
             return early;
         }
 
+        int targetPid = WindowManager.GetProcessId(hwnd);
+        TargetAccessPolicy.RequireAccessible(targetPid, hwnd, "get_ui_tree", "uia");
+
+        int timeBudget = Math.Clamp(options.TimeBudgetMs ?? 3000, 100, 60_000);
+
+        if (offsetCursor)
+        {
+            int offset = int.Parse(options.Cursor!, System.Globalization.CultureInfo.InvariantCulture);
+            return GetPagedTree(
+                hwnd, nodes, depth, interactive, timeBudget, offset,
+                rootReason, format, newSnapshot);
+        }
+
         UiaTreeResult result = _state.Uia.BuildTree(
-            new UiTreeRequest(hwnd, rootRuntimeId, depth, interactive, nodes, TimeBudgetMs: 3000),
+            new UiTreeRequest(hwnd, rootRuntimeId, depth, interactive, nodes, TimeBudgetMs: timeBudget),
             _snapshot.CancellationProbe());
 
         if (result.Root is null)
@@ -170,7 +190,12 @@ internal sealed partial class ElementOperations
                 : null,
             window is null
                 ? null
-                : new TreeWindowView(window.Hwnd.ToInt64(), window.Pid, window.Title));
+                : new TreeWindowView(window.Hwnd.ToInt64(), window.Pid, window.Title),
+            NextCursor: result.Truncated
+                ? result.Nodes.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : null,
+            RootReason: rootReason,
+            TruncatedAtRef: result.Truncated ? LastRef(tree) : null);
     }
 
     /// <summary>按名称选中标签页；优先 SelectionItemPattern，失败回退 Invoke。</summary>
@@ -424,8 +449,8 @@ internal sealed partial class ElementOperations
     }
 
     /// <summary>解析 get_ui_tree 的树根：MSAA ref、UIA ref 或当前应用窗口。</summary>
-    internal (IntPtr Hwnd, string RootRuntimeId, UiTreeView? Early) ResolveRoot(
-        string? root, int? pid, int nodes, string? format)
+    internal (IntPtr Hwnd, string RootRuntimeId, UiTreeView? Early, string RootReason) ResolveRoot(
+        string? root, int? pid, int nodes, string? format, string rootStrategy = "auto")
     {
         IntPtr hwnd;
         string rootRuntimeId;
@@ -437,13 +462,13 @@ internal sealed partial class ElementOperations
 
             if (MsaaService.TryParse(msaaEntry.RuntimeId, out IntPtr msaaHwnd, out int msaaOrdinal))
             {
-                return (IntPtr.Zero, string.Empty, BuildMsaaTree(msaaEntry, msaaHwnd, msaaOrdinal, nodes, format));
+                return (IntPtr.Zero, string.Empty,
+                    BuildMsaaTree(msaaEntry, msaaHwnd, msaaOrdinal, nodes, format), "root_ref");
             }
 
-            // 走完整的 ref 校验：pid 仍在会话、窗口在虚拟屏、runtime_id 失效时按指纹重定位。
-            DisplayInfo display = _apps.EnsureDisplay();
-            using (UiaElementHandle handle = _state.Resolver.Resolve(
-                       root, display, out ElementRefEntry entry, out bool refreshed))
+            // 走完整的 ref 校验：pid 仍在会话、runtime_id 失效时按指纹重定位。
+            using (UiaElementHandle handle = _state.Resolver.ResolveRead(
+                       root, out ElementRefEntry entry, out bool refreshed))
             {
                 hwnd = entry.Hwnd;
                 rootRuntimeId = handle.Info.RuntimeId;
@@ -461,29 +486,25 @@ internal sealed partial class ElementOperations
                     "该 element_ref 缺少 runtime_id，无法作为树根，请重新 find_element",
                     new JsonObject { ["ref"] = root });
             }
+
+            return (hwnd, rootRuntimeId, null, "root_ref");
         }
-        else
+
+        TrackedApp? app = _apps.FindApp(pid);
+
+        if (app is null)
         {
-            TrackedApp? app = _apps.FindApp(pid);
-
-            if (app is null)
-            {
-                throw new ToolException(
-                    "E_NO_TARGET",
-                    pid is null
-                        ? "没有已接管的应用窗口，请先 launch_or_place_app"
-                        : $"pid={pid} 不是本会话中存活的应用",
-                    new JsonObject { ["pid"] = pid });
-            }
-
-            hwnd = WindowManager.GetActivePopup(app.Hwnd);
-            DisplayInfo display = _apps.EnsureDisplay();
-            _apps.RequireOnDisplay(display, hwnd, "get_ui_tree");
-            rootRuntimeId = string.Empty;
+            throw new ToolException(
+                "E_NO_TARGET",
+                pid is null
+                    ? "没有已接管的应用窗口，请先 launch_or_place_app"
+                    : $"pid={pid} 不是本会话中存活的应用",
+                new JsonObject { ["pid"] = pid });
         }
 
-
-        return (hwnd, rootRuntimeId, null);
+        (hwnd, string reason) = RootSelector.Select(app, rootStrategy);
+        rootRuntimeId = string.Empty;
+        return (hwnd, rootRuntimeId, null, reason);
     }
 
 
@@ -561,44 +582,219 @@ internal sealed partial class ElementOperations
             Window: null);
     }
 
+    /// <summary>
+    /// 数值 cursor 的整树分页：按 DFS 序遍历，offset 是已返回节点数。
+    /// 重新建树后跳过前 offset 个节点，返回一页；页面根是合成节点。
+    /// </summary>
+    private UiTreeView GetPagedTree(
+        IntPtr hwnd, int pageSize, int depth, bool interactive, int timeBudget,
+        int offset, string rootReason, string? format, bool newSnapshot)
+    {
+        UiaTreeResult result = _state.Uia.BuildTree(
+            new UiTreeRequest(
+                hwnd, string.Empty, depth, interactive,
+                Math.Clamp(Math.Max(pageSize, 1000), 1, 1024), timeBudget),
+            _snapshot.CancellationProbe());
+
+        if (result.Root is null)
+        {
+            throw new ToolException(
+                "E_ELEMENT_NOT_FOUND",
+                result.Reason == "root_not_found" ? "树根控件已不存在" : "无法读取语义树",
+                new JsonObject { ["reason"] = result.Reason });
+        }
+
+        var flat = new List<(UiaTreeNode Node, int Depth)>();
+        Flatten(result.Root, 0, flat, 1024);
+        int start = Math.Clamp(offset, 0, flat.Count);
+        List<(UiaTreeNode Node, int Depth)> page = flat.Skip(start).Take(pageSize).ToList();
+        string rootRef;
+        string snapshotId;
+        JsonObject tree;
+
+        lock (_state.Refs.SyncRoot)
+        {
+            snapshotId = newSnapshot ? _snapshot.BeginSnapshot() : _snapshot.EnsureSnapshot();
+            _snapshot.SetSnapshotRoot(hwnd);
+            rootRef = _state.RegisterElement(result.Root.Info, hwnd);
+            var children = new JsonArray();
+
+            foreach ((UiaTreeNode node, int nodeDepth) in page)
+            {
+                children.Add((JsonNode)new JsonObject
+                {
+                    ["ref"] = _state.RegisterElement(node.Info, hwnd),
+                    ["control_type"] = node.Info.ControlTypeName,
+                    ["name"] = node.Info.Name,
+                    ["depth"] = nodeDepth,
+                    ["has_children"] = node.Children.Count > 0,
+                    ["bounds"] = new JsonObject
+                    {
+                        ["x"] = node.Info.Left,
+                        ["y"] = node.Info.Top,
+                        ["width"] = node.Info.Width,
+                        ["height"] = node.Info.Height,
+                    },
+                });
+            }
+
+            tree = new JsonObject
+            {
+                ["ref"] = rootRef,
+                ["control_type"] = result.Root.Info.ControlTypeName,
+                ["name"] = result.Root.Info.Name,
+                ["paged"] = true,
+                ["cursor_start"] = start,
+                ["children"] = children,
+            };
+        }
+
+        int next = start + page.Count;
+        bool more = next < flat.Count;
+        bool internalLimit = result.Truncated && flat.Count >= 1024;
+        string? truncatedReason = internalLimit &&
+                                  result.Reason is "max_nodes" or "visited_limit"
+            ? "cursor_limit"
+            : result.Reason;
+        WindowInfo? window = WindowManager.FromHandle(hwnd);
+
+        return new UiTreeView(
+            rootRef,
+            tree,
+            page.Count,
+            result.Visited,
+            result.Pruned,
+            more || result.Truncated,
+            interactive,
+            depth,
+            result.MaxDepthReached,
+            result.ElapsedMs,
+            _state.RefCapacity,
+            pageSize,
+            snapshotId,
+            newSnapshot,
+            "uia",
+            null,
+            truncatedReason,
+            string.Equals(format, "text", StringComparison.OrdinalIgnoreCase)
+                ? SnapshotTextFormatter.Render(tree, includeValues: true)
+                : null,
+            window is null
+                ? null
+                : new TreeWindowView(window.Hwnd.ToInt64(), window.Pid, window.Title),
+            more ? next.ToString(System.Globalization.CultureInfo.InvariantCulture) : null,
+            rootReason,
+            result.Truncated ? LastRef(tree) : null);
+    }
+
+    private static string? LastRef(JsonObject node)
+    {
+        string? last = node["ref"]?.GetValue<string>();
+
+        if (node["children"] is JsonArray children)
+        {
+            foreach (JsonObject child in children.OfType<JsonObject>())
+            {
+                last = LastRef(child) ?? last;
+            }
+        }
+
+        return last;
+    }
+
+    internal static void Flatten(
+        UiaTreeNode node, int depth, List<(UiaTreeNode Node, int Depth)> output, int limit)
+    {
+        if (output.Count >= limit)
+        {
+            return;
+        }
+
+        output.Add((node, depth));
+
+        foreach (UiaTreeNode child in node.Children)
+        {
+            Flatten(child, depth + 1, output, limit);
+
+            if (output.Count >= limit)
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>截断时返回最后一个已输出节点的 ref，供 cursor 继续。</summary>
+    private static string? LastNodeRef(JsonObject node)
+    {
+        if (node["children"] is JsonArray children && children.Count > 0 &&
+            children[^1] is JsonObject last)
+        {
+            return LastNodeRef(last) ?? last["ref"]?.GetValue<string>();
+        }
+
+        return node["ref"]?.GetValue<string>();
+    }
+
     /* ------------------------------------------------------------------ */
     /* 工具：invoke_element / set_element_value                            */
     /* ------------------------------------------------------------------ */
 
-    public ElementTextView GetElementText(string reference, int maxChars)
+    public ElementTextView GetElementText(string reference, int maxChars, bool allowClipboard = false)
     {
-        DisplayInfo display = _apps.EnsureDisplay();
         ElementRefEntry probe = _state.Resolver.Require(reference);
         maxChars = Math.Clamp(maxChars, 1, 65536);
 
         if (MsaaService.TryParse(probe.RuntimeId, out IntPtr msaaHwnd, out int msaaChildId))
         {
-            string msaaText = _state.Uia.InvokeMsaa(() => MsaaService.GetValue(msaaHwnd, msaaChildId)) ?? string.Empty;
+            ValueReadResult msaa = _values.ReadMsaa(msaaHwnd, msaaChildId, maxChars);
+            string? msaaLabel = !msaa.Readable && msaa.Kind == ValueKind.Label ? msaa.Label : null;
+
+            if (!msaa.Readable && string.IsNullOrEmpty(msaaLabel))
+            {
+                throw Unreadable(probe, msaa);
+            }
+
+            string msaaText = msaa.Value ?? msaa.Text ?? msaaLabel ?? string.Empty;
             return new ElementTextView(
                 probe.Ref,
                 probe.ControlTypeName,
                 probe.AutomationId,
-                msaaText.Length > maxChars ? msaaText[..maxChars] : msaaText,
+                msaaText,
                 msaaText.Length,
-                msaaText.Length > maxChars,
-                Refreshed: false);
+                msaaText.Length >= maxChars,
+                Refreshed: false,
+                Source: msaa.Readable ? msaa.Source : "label");
         }
 
-        using UiaElementHandle handle = _state.Resolver.Resolve(
-            reference, display, out ElementRefEntry entry, out bool refreshed);
+        using UiaElementHandle handle = _state.Resolver.ResolveRead(
+            reference, out ElementRefEntry entry, out bool refreshed);
 
-        // 多读 1 个字符才能区分“刚好 max_chars”和“确实被截断”。
-        int readLimit = maxChars < int.MaxValue ? maxChars + 1 : maxChars;
-        string? text = handle.GetText(readLimit);
-
-        if (text is null)
+        if (handle.Info.Password)
         {
             throw new ToolException(
-                "E_PATTERN_UNSUPPORTED",
-                "该控件不支持 TextPattern/ValuePattern，无法读取文本",
-                new JsonObject { ["ref"] = entry.Ref, ["element"] = ElementPresenter.ToJson(handle.Info) });
+                "E_SECURITY_BLOCKED",
+                "密码控件禁止读取文本",
+                new JsonObject { ["ref"] = entry.Ref, ["password"] = true },
+                retryable: false,
+                hint: "密码字段只能确认存在，不能读出或复制",
+                stage: "security");
         }
 
+        ValueReadResult value = _values.Read(handle, entry.Hwnd, maxChars);
+
+        if (allowClipboard && !handle.Info.Password && !value.Readable)
+        {
+            value = TryClipboardValue(entry.Ref, value);
+        }
+
+        string? label = !value.Readable && value.Kind == ValueKind.Label ? value.Label : null;
+
+        if (!value.Readable && string.IsNullOrEmpty(label))
+        {
+            throw Unreadable(entry, value);
+        }
+
+        string text = value.Text ?? value.Value ?? label ?? string.Empty;
         bool truncated = text.Length > maxChars;
 
         if (truncated)
@@ -613,8 +809,23 @@ internal sealed partial class ElementOperations
             text,
             text.Length,
             truncated,
-            refreshed);
+            refreshed,
+            Source: value.Readable ? value.Source : "label");
     }
+
+    private static ToolException Unreadable(ElementRefEntry entry, ValueReadResult value) =>
+        new(
+            "E_VALUE_UNREADABLE",
+            "所有值读取来源都为空",
+            new JsonObject
+            {
+                ["ref"] = entry.Ref,
+                ["tried"] = new JsonArray(value.Tried.Select(item => (JsonNode)item).ToArray()),
+                ["detail"] = value.Detail,
+            },
+            retryable: true,
+            hint: "改用 read_element(allow_clipboard=true) 或 read_property_grid；必要时先 ensure_on_display",
+            stage: "read");
 
     public InvokeElementView InvokeElement(
         string reference, bool allowClick, string? pattern = null, string? selectText = null,

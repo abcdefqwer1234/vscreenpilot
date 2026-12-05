@@ -16,6 +16,13 @@ internal sealed record AppLaunchRequest
     public string Fit { get; init; } = "clamp";
     public int? Pid { get; init; }
     public long? Hwnd { get; init; }
+    public bool PositionGuard { get; init; }
+    public bool? CloseOnRelease { get; init; }
+    public bool Takeover { get; init; }
+    public bool AttachOnly { get; init; }
+    public string? Ownership { get; init; }
+    public string? ClosePolicy { get; init; }
+    public int PositionGuardTtlMs { get; init; }
 }
 
 /// <summary>元素查找条件。</summary>
@@ -35,6 +42,12 @@ internal sealed record ElementQuery
     public string? Within { get; init; }
     public bool NewSnapshot { get; init; }
     public string Scope { get; init; } = "app";
+    public string RootStrategy { get; init; } = "auto";
+    public string Backend { get; init; } = "auto";
+    public string Freshness { get; init; } = "live";
+    public bool Refresh { get; init; }
+    public int QuietMs { get; init; } = 100;
+    public bool IncludeValues { get; init; }
 }
 
 /// <summary>表格读取条件。</summary>
@@ -53,6 +66,12 @@ internal sealed record TableQuery
     public bool IncludeHeader { get; init; } = true;
     public IReadOnlyList<string>? Columns { get; init; }
     public int MaxCells { get; init; } = 5000;
+    public string Mode { get; init; } = "auto";
+    public string Backend { get; init; } = "auto";
+    public string Freshness { get; init; } = "live";
+    public int QuietMs { get; init; } = 100;
+    public bool AllowClipboard { get; init; }
+    public string CopyMode { get; init; } = "row";
 }
 
 /// <summary>UI 树查询条件。</summary>
@@ -65,6 +84,51 @@ internal sealed record UiTreeQuery
     public int? Pid { get; init; }
     public string? Format { get; init; }
     public bool NewSnapshot { get; init; }
+    public int? TimeBudgetMs { get; init; }
+    public string? Cursor { get; init; }
+    public string RootStrategy { get; init; } = "auto";
+}
+
+/// <summary>read_element 查询条件。</summary>
+internal sealed record ReadElementQuery
+{
+    public string Ref { get; init; } = string.Empty;
+    public string Freshness { get; init; } = "live";
+    public int QuietMs { get; init; } = 100;
+    public string Backend { get; init; } = "auto";
+    public bool AllowClipboard { get; init; }
+    public int MaxChars { get; init; } = 65536;
+    public int MsaaMaxDepth { get; init; } = 8;
+}
+
+/// <summary>read_property_grid 查询条件。</summary>
+internal sealed record PropertyGridQuery
+{
+    public string? RootRef { get; init; }
+    public string Mode { get; init; } = "auto";
+    public int MaxRows { get; init; } = 200;
+    public int RowStart { get; init; }
+    public bool AllowClipboard { get; init; }
+    public string CopyMode { get; init; } = "row";
+    public bool IncludeTypes { get; init; } = true;
+    public string Freshness { get; init; } = "live";
+    public int QuietMs { get; init; } = 100;
+    public string Reveal { get; init; } = "auto";
+    public int? Pid { get; init; }
+}
+
+/// <summary>copy_text 查询条件。</summary>
+internal sealed record CopyTextQuery
+{
+    public string? Ref { get; init; }
+    public string? LabelRef { get; init; }
+    public string? ValueRef { get; init; }
+    public string CopyMode { get; init; } = "row";
+    public bool SelectAll { get; init; }
+    public int WaitMs { get; init; } = 1500;
+    public bool RestoreClipboard { get; init; } = true;
+    public bool AllowNonText { get; init; }
+    public int? Pid { get; init; }
 }
 
 /// <summary>像素点击请求。</summary>
@@ -114,6 +178,9 @@ internal sealed record ScreenTextRequest
     public int MaxLines { get; init; } = 50;
     public int Upscale { get; init; }
     public bool OnOutOfBoundsClip { get; init; } = true;
+    public string Mode { get; init; } = "locate";
+    public string? Lang { get; init; }
+    public string Joiner { get; init; } = "space";
 }
 
 /// <summary>环境释放请求。</summary>
@@ -122,4 +189,5 @@ internal sealed record ReleaseRequest
     public bool KeepDisplay { get; init; } = true;
     public string OnDirty { get; init; } = "abort";
     public bool AllowDataLoss { get; init; }
+    public string? ClosePolicy { get; init; }
 }

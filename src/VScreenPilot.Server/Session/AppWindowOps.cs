@@ -12,6 +12,7 @@ using VScreenPilot.Uia;
 using VScreenPilot.Views;
 using VScreenPilot.Platform.Processes;
 using VScreenPilot.Platform.Windows;
+using VScreenPilot.Platform.Ipc;
 using VScreenPilot.Errors;
 using VScreenPilot.Platform.Logging;
 
@@ -82,6 +83,8 @@ internal sealed class AppWindowOps
         var startedAt = DateTime.UtcNow;
         var deadline = DateTime.UtcNow.AddMilliseconds(Math.Max(2000, waitMs));
         DateTime? exitedAt = null;
+        HashSet<int> descendants = ProcessTree.Descendants(process.Id);
+        DateTime nextTreeRefresh = DateTime.UtcNow.AddMilliseconds(500);
 
         while (DateTime.UtcNow < deadline)
         {
@@ -92,8 +95,15 @@ internal sealed class AppWindowOps
                 break;
             }
 
+            if (DateTime.UtcNow >= nextTreeRefresh)
+            {
+                descendants = ProcessTree.Descendants(process.Id);
+                nextTreeRefresh = DateTime.UtcNow.AddMilliseconds(500);
+            }
+
             List<WindowInfo> candidates = WindowManager.ListTopLevel()
                 .Where(item => item.Visible &&
+                               !WindowManager.IsMinimized(item.Hwnd) &&
                                !before.Contains(item.Hwnd) &&
                                item.Area >= 100 * 80 &&
                                !string.IsNullOrWhiteSpace(item.Title))
@@ -108,6 +118,20 @@ internal sealed class AppWindowOps
             {
                 Thread.Sleep(300);
                 return WindowManager.FromHandle(byPid.Hwnd) ?? byPid;
+            }
+
+            // 安装器/引导器：真正 UI 在子进程（Setup.exe → CommonInstall.exe）。
+            WindowInfo? byChild = candidates
+                .Where(item => item.Pid != process.Id && descendants.Contains(item.Pid))
+                .OrderByDescending(item => item.Area)
+                .FirstOrDefault();
+
+            if (byChild is not null)
+            {
+                contentPid = byChild.Pid;
+                contentPath = WindowManager.GetProcessPath(byChild.Pid);
+                Thread.Sleep(300);
+                return WindowManager.FromHandle(byChild.Hwnd) ?? byChild;
             }
 
             WindowInfo? byName = candidates
@@ -167,6 +191,52 @@ internal sealed class AppWindowOps
 
         return null;
     }
+
+    /// <summary>
+    /// 启动进程树内所有可见、非最小化窗口，按“同 pid 优先、面积降序”排序。
+    /// 即使没有选定主窗口，也把候选返回给调用方，避免只能靠猜。
+    /// </summary>
+    internal List<WindowInfo> CollectCandidateWindows(int rootPid)
+    {
+        if (rootPid <= 0)
+        {
+            return [];
+        }
+
+        HashSet<int> pids = ProcessTree.Descendants(rootPid);
+
+        return WindowManager.ListTopLevel()
+            .Where(item => item.Visible &&
+                           !WindowManager.IsMinimized(item.Hwnd) &&
+                           item.Area >= 100 * 80 &&
+                           pids.Contains(item.Pid))
+            .OrderBy(item => item.Pid == rootPid ? 0 : 1)
+            .ThenByDescending(item => item.Area)
+            .Take(16)
+            .ToList();
+    }
+
+    /// <summary>窗口中心是否落在工作区/虚拟屏内。</summary>
+    internal static bool IsOnDisplay(DisplayInfo display, IntPtr hwnd)
+    {
+        WindowInfo? info = WindowManager.FromHandle(hwnd);
+
+        if (info is null)
+        {
+            return false;
+        }
+
+        long centerX = info.Rect.Left + info.Width / 2L;
+        long centerY = info.Rect.Top + info.Height / 2L;
+        return centerX >= display.X &&
+               centerX < (long)display.X + display.Width &&
+               centerY >= display.Y &&
+               centerY < (long)display.Y + display.Height;
+    }
+
+    /// <summary>目标进程完整性是否高于当前服务端。</summary>
+    internal static bool IsTargetHigherIntegrity(int pid) =>
+        IntegrityCheck.TryCompareIntegrity((uint)pid, out int target, out int self) && target > self;
 
     internal sealed record UwpWindow(WindowInfo Window, int ContentPid, string ContentPath);
 
@@ -285,6 +355,7 @@ internal sealed class AppWindowOps
         WindowManager.ListTopLevel()
             .Where(item => item.Pid == pid &&
                            item.Visible &&
+                           !WindowManager.IsMinimized(item.Hwnd) &&
                            item.Area >= 100 * 80 &&
                            (!requireTitle || !string.IsNullOrWhiteSpace(item.Title)))
             .OrderByDescending(item => item.Area)

@@ -45,7 +45,8 @@ public sealed class ToolResponse
         JsonNode? details = null,
         bool? retryable = null,
         string? hint = null,
-        string? stage = null)
+        string? stage = null,
+        bool? autoRetry = null)
     {
         // 统一从错误目录补齐 retryable/hint/stage，避免各工具各写一份、缺字段。
         ErrorInfo info = ErrorCatalog.Get(code);
@@ -62,6 +63,7 @@ public sealed class ToolResponse
         }
 
         payload["retryable"] = retryable ?? info.Retryable;
+        payload["auto_retry"] = autoRetry ?? info.AutoRetry;
 
         string effectiveHint = string.IsNullOrWhiteSpace(hint) ? info.Hint : hint;
         if (!string.IsNullOrWhiteSpace(effectiveHint))
@@ -90,6 +92,35 @@ public sealed class ToolResponse
     /// <summary>未包装异常的最后一道兜底：映射成稳定错误码，而不是原样抛 E_INTERNAL。</summary>
     public static ToolResponse FromException(Exception exception, string stage = "internal") =>
         FromException(ErrorCatalog.Normalize(exception, stage));
+
+    /// <summary>从 ToolRpc 响应重建，避免前端重新解释 text/structured 的一致性。</summary>
+    internal static ToolResponse FromParts(JsonArray? content, JsonNode? structuredContent, bool isError)
+    {
+        var response = new ToolResponse
+        {
+            IsError = isError,
+        };
+
+        if (structuredContent is not null)
+        {
+            // Text() 会建立 structuredContent + text 的对应关系；随后用 daemon 的真实内容块覆盖。
+            response.StructuredContent = structuredContent.DeepClone();
+
+            foreach (JsonNode? block in content ?? new JsonArray())
+            {
+                response.Content.Add(block?.DeepClone());
+            }
+        }
+        else
+        {
+            foreach (JsonNode? block in content ?? new JsonArray())
+            {
+                response.Content.Add(block?.DeepClone());
+            }
+        }
+
+        return response;
+    }
 
     /// <summary>把 request_id 写入 structuredContent 与 text，便于客户端和服务端日志对账。</summary>
     public ToolResponse SetRequestId(string requestId)

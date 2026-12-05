@@ -1,0 +1,158 @@
+{
+  "name": "read_property_grid",
+  "title": "Read property grid",
+  "description": "Read a PropertyGrid or label/value panel as rows. Handles whole-row custom elements, label/value cell rows, and MSAA-only values. When a row has no semantic value and reveal=auto (default), it selects the row to expose the in-place editor; reveal=never keeps the call purely semantic. When a row still has no value, allow_clipboard=true copies the row (copy_mode=row) and parses name<TAB>value. This is the intended replacement for external PowerShell clipboard scraping.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "root_ref": {
+        "type": "string"
+      },
+      "pid": {
+        "type": "integer"
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "uia",
+          "msaa",
+          "clipboard"
+        ]
+      },
+      "max_rows": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 500
+      },
+      "row_start": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "allow_clipboard": {
+        "type": "boolean"
+      },
+      "copy_mode": {
+        "type": "string",
+        "enum": [
+          "row",
+          "cell",
+          "raw"
+        ]
+      },
+      "include_types": {
+        "type": "boolean"
+      },
+      "freshness": {
+        "type": "string",
+        "enum": [
+          "live",
+          "stable"
+        ]
+      },
+      "quiet_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2000
+      },
+      "reveal": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "never"
+        ],
+        "description": "Default auto: select rows that lack semantic values to expose the editor. never: never inject input. Top-level read-only calls default to never; nested run_actions steps must pass reveal=never."
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "ref": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "name": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "source": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "rows": {
+        "type": [
+          "array",
+          "null"
+        ]
+      },
+      "row_count": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "row_start": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "truncated": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "stable": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "snapshot_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "warnings": {
+        "type": [
+          "array",
+          "null"
+        ]
+      },
+      "code": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "message": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "additionalProperties": true
+  },
+  "readOnly": false,
+  "destructive": false,
+  "timeoutMs": 60000,
+  "policy": {
+    "mutates": true,
+    "lease": "IfLiveApps",
+    "sessionRead": true,
+    "sessionWrite": false,
+    "bypassWriteLock": false,
+    "writeTimeoutMs": 30000
+  }
+}

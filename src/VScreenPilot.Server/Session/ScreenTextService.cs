@@ -24,7 +24,8 @@ internal readonly record struct CaptureRegion(int Left, int Top, int Width, int 
 /// <summary>read_screen_text 的请求。</summary>
 internal sealed record OcrReadRequest(
     int? X, int? Y, int? Width, int? Height, string? Query, int MaxLines, int Upscale = 0,
-    bool OnOutOfBoundsClip = true);
+    bool OnOutOfBoundsClip = true, string Mode = "locate", string? Lang = null,
+    string Joiner = "space");
 
 /// <summary>click_text 的行为选项。</summary>
 internal sealed record TextClickOptions(
@@ -49,10 +50,11 @@ internal sealed record TextReport(
     int OcrHeight);
 
 /// <summary>read_screen_text / click_text：OCR 读取、匹配与按文本点击。</summary>
-internal sealed class ScreenTextService
+internal sealed class ScreenTextService : IDisposable
 {
     private readonly ScreenTextContext _host;
     private readonly OcrService _ocr = new();
+    private readonly PaddleOcrService _paddle = new();
 
     public ScreenTextService(ScreenTextContext host) => _host = host;
 
@@ -61,6 +63,8 @@ internal sealed class ScreenTextService
     /// </summary>
     public ScreenTextView ReadScreenText(OcrReadRequest request)
     {
+        bool verbatim = string.Equals(
+            request.Mode, "verbatim", StringComparison.OrdinalIgnoreCase);
         DisplayInfo display = _host.EnsureDisplay();
         var stopwatch = Stopwatch.StartNew();
         CaptureRegion region = ResolveReadRegion(display, request, out bool clipped);
@@ -73,12 +77,45 @@ internal sealed class ScreenTextService
             int upscale = ResolveUpscale(request.Upscale, captureWidth, captureHeight);
             (byte[] ocrBgra, int ocrWidth, int ocrHeight) =
                 BitmapOps.Upscale(bgra, captureWidth, captureHeight, upscale);
-            List<ScreenTextLine> lines = _ocr.Read(
-                new OcrBitmap(ocrBgra, ocrWidth, ocrHeight),
-                request.Query ?? string.Empty,
-                _host.Cancellation(),
-                out string engine,
-                out string language);
+            List<ScreenTextLine> lines;
+            string engine;
+            string language;
+
+            if (verbatim)
+            {
+                try
+                {
+                    lines = _paddle.Read(
+                        new OcrBitmap(ocrBgra, ocrWidth, ocrHeight),
+                        request.Query ?? string.Empty,
+                        IsAsciiOnly(request.Query),
+                        _host.Cancellation(),
+                        out engine,
+                        out language,
+                        request.Lang,
+                        request.Joiner);
+                }
+                catch (NotSupportedException exception)
+                {
+                    throw new ToolException(
+                        "E_OCR_ENGINE_MISSING",
+                        $"高精度 OCR 引擎不可用: {exception.Message}",
+                        new JsonObject { ["mode"] = "verbatim" },
+                        retryable: false,
+                        hint: "确认 PaddleOCR 原生库/模型已随安装包部署；或改用 read_element/read_property_grid",
+                        stage: "ocr");
+                }
+            }
+            else
+            {
+                lines = _ocr.Read(
+                    new OcrBitmap(ocrBgra, ocrWidth, ocrHeight),
+                    request.Query ?? string.Empty,
+                    _host.Cancellation(),
+                    out engine,
+                    out language,
+                    request.Joiner);
+            }
 
             if (upscale > 1)
             {
@@ -124,6 +161,24 @@ internal sealed class ScreenTextService
                 hint: "缩小 region 或重试；持续失败用 get_log 查看",
                 stage: "ocr");
         }
+    }
+
+    private static bool IsAsciiOnly(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        foreach (char ch in value)
+        {
+            if (ch > 127)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static int ResolveUpscale(int requested, int width, int height)
@@ -199,7 +254,8 @@ internal sealed class ScreenTextService
                     report.Capture.Left + line.Left,
                     report.Capture.Top + line.Top,
                     line.Width,
-                    line.Height));
+                    line.Height),
+                line.Confidence);
 
             if (!string.IsNullOrWhiteSpace(query) && OcrTextMatches(line.Text, query!))
             {
@@ -211,6 +267,17 @@ internal sealed class ScreenTextService
                 all.Add(item);
             }
         }
+
+        bool verbatim = string.Equals(
+            report.Request.Mode, "verbatim", StringComparison.OrdinalIgnoreCase);
+        var confidences = report.Lines
+            .Where(line => line.Confidence.HasValue)
+            .Select(line => line.Confidence!.Value)
+            .ToList();
+        string accuracy = verbatim ? "verbatim" : "locate_only";
+        double? confidence = verbatim && confidences.Count > 0
+            ? Math.Round(confidences.Average(), 4)
+            : null;
 
         return new ScreenTextView(
             report.Engine,
@@ -228,7 +295,9 @@ internal sealed class ScreenTextService
             report.Capture.Width,
             report.Capture.Height,
             report.OcrWidth,
-            report.OcrHeight);
+            report.OcrHeight,
+            Accuracy: accuracy,
+            Confidence: confidence);
     }
 
     public ClickTextView ClickText(TextClickRequest request)
@@ -408,7 +477,8 @@ internal sealed class ScreenTextService
             array.Add(new ScreenTextLineView(
                 PrivacyRedactor.RedactEmails(line.Text, ref redactions),
                 new BoundsView(
-                    originX + line.Left, originY + line.Top, line.Width, line.Height)));
+                    originX + line.Left, originY + line.Top, line.Width, line.Height),
+                line.Confidence));
         }
 
         return array;
@@ -448,9 +518,10 @@ internal sealed class ScreenTextService
         return normalizedHaystack.Contains(prefix, StringComparison.Ordinal);
     }
 
+    public void Dispose() => _paddle.Dispose();
+
     private static string NormalizeOcr(string value)
-    {
-        var builder = new System.Text.StringBuilder(value.Length);
+    {        var builder = new System.Text.StringBuilder(value.Length);
 
         foreach (char ch in value)
         {

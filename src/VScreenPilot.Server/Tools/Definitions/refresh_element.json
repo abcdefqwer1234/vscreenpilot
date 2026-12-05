@@ -1,0 +1,37 @@
+{
+  "name": "refresh_element",
+  "title": "Refresh element",
+  "description": "Re-resolve an element_ref by runtime id or fingerprint and return the current runtime_id and bounds. Use it after an application redraws or when a click target may have moved.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "ref": { "type": "string" }
+    },
+    "required": ["ref"]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "ref": { "type": ["string", "null"] },
+      "refreshed": { "type": ["boolean", "null"] },
+      "runtime_id": { "type": ["string", "null"] },
+      "bounds": { "type": ["object", "null"] },
+      "source": { "type": ["string", "null"] },
+      "code": { "type": ["string", "null"] },
+      "message": { "type": ["string", "null"] }
+    },
+    "additionalProperties": true
+  },
+  "readOnly": true,
+  "destructive": false,
+  "timeoutMs": 15000,
+  "policy": {
+    "mutates": false,
+    "lease": "None",
+    "sessionRead": true,
+    "sessionWrite": false,
+    "bypassWriteLock": false,
+    "writeTimeoutMs": 30000
+  }
+}

@@ -56,6 +56,9 @@ internal sealed class SystemTools
                 OptionalString(arguments, "on_out_of_bounds") ?? "clip",
                 "error",
                 StringComparison.OrdinalIgnoreCase),
+            Mode = OptionalString(arguments, "mode") ?? "locate",
+            Lang = OptionalString(arguments, "lang"),
+            Joiner = OptionalString(arguments, "joiner") ?? "space",
         }));
     }
 

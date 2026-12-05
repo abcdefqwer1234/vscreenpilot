@@ -108,6 +108,45 @@ internal sealed class UiaFindOps
         return content != IntPtr.Zero ? content : hwnd;
     }
 
+    /// <summary>取窗口 UIA 树根句柄；属性网格/可控根查询使用。</summary>
+    public UiaElementHandle? GetRootHandle(IntPtr hwnd)
+    {
+        lock (_core._sync)
+        {
+            IUIAutomationElement? root = null;
+
+            try
+            {
+                root = RootFromHandle(hwnd);
+
+                if (root is null)
+                {
+                    return null;
+                }
+
+                UiaElementInfo? info = _core.Factory.Describe(root, cached: false);
+
+                if (info is null)
+                {
+                    UiaElementFactoryOps.ReleaseElement(root);
+                    return null;
+                }
+
+                var handle = new UiaElementHandle(_core, root, info);
+                root = null;
+                return handle;
+            }
+            catch (COMException)
+            {
+                return null;
+            }
+            finally
+            {
+                UiaElementFactoryOps.ReleaseElement(root);
+            }
+        }
+    }
+
     internal IUIAutomationElement? RootFromHandle(IntPtr hwnd) =>
         hwnd == IntPtr.Zero
             ? _core._automation.GetRootElement()
@@ -127,7 +166,8 @@ internal sealed class UiaFindOps
         UiaNameMatch nameMatch,
         string? controlType,
         string? automationId,
-        int maxResults)
+        int maxResults,
+        bool useCache = true)
     {
         lock (_core._sync)
         {
@@ -142,15 +182,18 @@ internal sealed class UiaFindOps
 
             try
             {
-                all = root.FindAllBuildCache(
-                    TreeScope.TreeScope_Subtree, condition, _core._elementCache);
+                all = useCache
+                    ? root.FindAllBuildCache(
+                        TreeScope.TreeScope_Subtree, condition, _core._elementCache)
+                    : root.FindAll(TreeScope.TreeScope_Subtree, condition);
 
                 if (all is null)
                 {
                     return new UiaFindResult(new List<UiaElementInfo>(), false);
                 }
 
-                return new UiaFindCollector(_core, name, nameMatch, limit).Collect(all);
+                return new UiaFindCollector(
+                    _core, name, nameMatch, limit, useCache: useCache).Collect(all);
             }
             finally
             {
@@ -227,7 +270,8 @@ internal sealed class UiaFindOps
         UiaNameMatch nameMatch,
         string? controlType,
         string? automationId,
-        int maxResults)
+        int maxResults,
+        bool useCache = true)
     {
         lock (_core._sync)
         {
@@ -252,8 +296,10 @@ internal sealed class UiaFindOps
                     return new UiaFindResult(new List<UiaElementInfo>(), false);
                 }
 
-                IUIAutomationElementArray? all = root.FindAllBuildCache(
-                    TreeScope.TreeScope_Subtree, condition, _core._elementCache);
+                IUIAutomationElementArray? all = useCache
+                    ? root.FindAllBuildCache(
+                        TreeScope.TreeScope_Subtree, condition, _core._elementCache)
+                    : root.FindAll(TreeScope.TreeScope_Subtree, condition);
 
                 if (all is null)
                 {
@@ -262,7 +308,8 @@ internal sealed class UiaFindOps
 
                 try
                 {
-                    return new UiaFindCollector(_core, name, nameMatch, limit).Collect(all);
+                    return new UiaFindCollector(
+                        _core, name, nameMatch, limit, useCache: useCache).Collect(all);
                 }
                 finally
                 {

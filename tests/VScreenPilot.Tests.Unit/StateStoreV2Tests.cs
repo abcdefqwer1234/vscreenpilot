@@ -30,7 +30,10 @@ public sealed class StateStoreV2Tests
                 Pid = 4321,
                 ExePath = @"C:\Tools\demo.exe",
                 Hwnd = 0x1234,
-                OwnerClientId = "",
+                OwnerClientId = "client-a",
+                OwnershipState = "ephemeral",
+                ClosePolicy = "on_disconnect",
+                OwnerLastSeen = 123456,
                 Dedicated = true,
                 Detached = true,
                 TempProfile = @"C:\Temp\vsp-profile",
@@ -43,6 +46,9 @@ public sealed class StateStoreV2Tests
             Assert.NotNull(loaded);
             Assert.Equal(2, loaded!.DisplayIndex);
             Assert.Single(loaded.Apps);
+            Assert.Equal("ephemeral", loaded.Apps[0].OwnershipState);
+            Assert.Equal("on_disconnect", loaded.Apps[0].ClosePolicy);
+            Assert.Equal(123456, loaded.Apps[0].OwnerLastSeen);
             Assert.True(loaded.Apps[0].Detached);
             Assert.Equal("3f2a1b9c8d7e6f50", loaded.Apps[0].ClientKey);
             Assert.Equal(@"C:\Temp\vsp-profile", loaded.Apps[0].TempProfile);

@@ -88,7 +88,7 @@ internal sealed class UiaTableOps
                             : _core.Factory.Describe(cell, cached: false);
                         string value = cell is null
                             ? string.Empty
-                            : _core.GetValue(cell) ?? info?.Value ?? info?.Name ?? string.Empty;
+                            : ReadCellValue(info, _core.GetValue(cell));
                         cells.Add(new UiaTableCell(
                             row,
                             column,
@@ -265,7 +265,7 @@ internal sealed class UiaTableOps
                     continue;
                 }
 
-                string value = string.IsNullOrEmpty(cell.Value) ? cell.Name : cell.Value;
+                string value = ReadCellValue(cell, cell.Value);
                 cellsInRow.Add(new UiaTableCell(
                     resultRows.Count, column, cell.Name, value, cell.ControlTypeName));
                 read++;
@@ -384,5 +384,36 @@ internal sealed class UiaTableOps
         }
 
         return names;
+    }
+
+    /// <summary>
+    /// 单元格值只接受 Value/Text；Name 仅对列表/数据/文本类控件作为最后兜底，
+    /// 避免把普通标签单元格的 Name 当成值。
+    /// </summary>
+    private static string ReadCellValue(UiaElementInfo? info, string? value)
+    {
+        if (!string.IsNullOrEmpty(value))
+        {
+            return value;
+        }
+
+        if (info is null)
+        {
+            return string.Empty;
+        }
+
+        if (!string.IsNullOrEmpty(info.Value))
+        {
+            return info.Value;
+        }
+
+        if (!string.IsNullOrEmpty(info.Text))
+        {
+            return info.Text;
+        }
+
+        return info.ControlTypeName is "DataItem" or "ListItem" or "Text" or "Edit"
+            ? info.Name
+            : string.Empty;
     }
 }

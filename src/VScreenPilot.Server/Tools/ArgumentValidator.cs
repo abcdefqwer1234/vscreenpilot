@@ -182,7 +182,15 @@ internal static class ArgumentValidator
                 throw new ToolException(
                     "E_INVALID_ARG",
                     $"未知参数 {childPath}",
-                    new JsonObject { ["path"] = childPath, ["allowed"] = known },
+                    new JsonObject
+                    {
+                        ["path"] = childPath,
+                        ["allowed"] = known,
+                        ["example"] = known.Any(key => string.Equals(
+                            key?.GetValue<string>(), "save_path", StringComparison.Ordinal))
+                            ? new JsonObject { ["save_path"] = "C:\\temp\\shot.png" }
+                            : null,
+                    },
                     retryable: false,
                     hint: "检查字段名拼写；allowed 列出了该层接受的字段",
                     stage: "validate");
@@ -322,9 +330,10 @@ internal static class ArgumentValidator
     private static ToolException Invalid(
         string path, string expected, JsonElement actual, string? expectedValue)
     {
+        string displayPath = path.Length == 0 ? "$" : path;
         var details = new JsonObject
         {
-            ["path"] = path.Length == 0 ? "$" : path,
+            ["path"] = displayPath,
             ["expected"] = expected,
             ["actual"] = actual.ValueKind.ToString(),
         };
@@ -334,18 +343,33 @@ internal static class ArgumentValidator
             details["expected_value"] = expectedValue;
         }
 
-        if (actual.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True
-            or JsonValueKind.False)
+        string actualText = actual.ValueKind switch
         {
-            details["actual_value"] = actual.GetRawText();
-        }
+            JsonValueKind.String => actual.GetString() ?? string.Empty,
+            JsonValueKind.Number => actual.GetRawText(),
+            JsonValueKind.True => "true",
+            JsonValueKind.False => "false",
+            JsonValueKind.Null => "null",
+            _ => actual.ValueKind.ToString(),
+        };
+        details["actual_value"] = actualText;
+
+        string message = expected switch
+        {
+            ">=" => $"参数 {displayPath} 不能小于 {expectedValue}（收到 {actualText}）",
+            "<=" => $"参数 {displayPath} 不能大于 {expectedValue}（收到 {actualText}）",
+            "required" => $"参数 {displayPath} 是必填项",
+            _ when expected.Contains('|', StringComparison.Ordinal) =>
+                $"参数 {displayPath} 必须是 {expected} 之一（收到 {actualText}）",
+            _ => $"参数 {displayPath} 类型应为 {expected}（收到 {actual.ValueKind}）",
+        };
 
         return new ToolException(
             "E_INVALID_ARG",
-            $"参数 {details["path"]} 需要 {expected}（收到 {actual.ValueKind}）",
+            message,
             details,
             retryable: false,
-            hint: "修正类型/取值后重试；嵌套字段不会被静默忽略",
+            hint: "修正类型/取值范围后重试；嵌套字段不会被静默忽略",
             stage: "validate");
     }
 

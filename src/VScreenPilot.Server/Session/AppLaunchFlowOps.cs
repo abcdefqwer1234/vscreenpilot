@@ -34,7 +34,9 @@ internal sealed class AppLaunchFlowOps
 
         // 现代应用（Edge/Notepad）由 stub 转交给真实进程，早期分配的作业对象不覆盖它。
         // detached 明确不加入 Job：daemon 崩溃/退出时应用继续运行。
-        if (s.Started && s.Dedicated && !s.Detached)
+        // 只有“release 时关闭”的独占实例才加入 kill-on-close Job；
+        // managed（close_on_release=false）必须能在 daemon 退出后继续运行。
+        if (s.Started && s.Dedicated && s.CloseOnRelease && !s.Detached && !s.AttachOnly)
         {
             _core.WindowOps.AssignWindowProcessToJob(s.Window!.Pid);
         }
@@ -80,9 +82,25 @@ internal sealed class AppLaunchFlowOps
         if (s.Tracked is null && foreign is not null)
         {
             // 崩溃恢复的窗口没有归属；谁先显式接管就归谁。
-            if (foreign.Recovered)
+            bool ownerAlive = _core._session.Clients.All.Any(client =>
+                string.Equals(client.Id, foreign.OwnerClientId, StringComparison.Ordinal));
+            bool timedOut = foreign.OwnerLastSeen > 0 &&
+                            Environment.TickCount64 - foreign.OwnerLastSeen > 120_000;
+            bool canTake = foreign.Recovered ||
+                           string.Equals(foreign.OwnershipState, "orphaned", StringComparison.Ordinal) ||
+                           !ownerAlive || timedOut || s.Takeover;
+
+            if (canTake)
             {
+                if (s.Takeover && ownerAlive && !foreign.Recovered)
+                {
+                    _core._apps.DropClientRefs(foreign.OwnerClientId);
+                }
+
                 foreign.OwnerClientId = _core._session.Clients.CurrentId;
+                foreign.OwnershipState = s.Ownership;
+                foreign.Detached = s.Detached;
+                foreign.OwnerLastSeen = Environment.TickCount64;
                 foreign.Recovered = false;
                 s.Tracked = foreign;
                 UpdateTrackedApp(s);
@@ -97,10 +115,13 @@ internal sealed class AppLaunchFlowOps
                     ["hwnd"] = s.Window!.Hwnd.ToInt64(),
                     ["pid"] = s.Window!.Pid,
                     ["owner_client_id"] = foreign.OwnerClientId,
+                    ["owner_alive"] = ownerAlive,
+                    ["owner_last_seen_ms"] = foreign.OwnerLastSeen,
+                    ["can_takeover"] = true,
                     ["owner_cwd"] = _core._session.Clients.FindCwd(foreign.OwnerClientId),
                 },
                 retryable: true,
-                hint: "让该客户端 release_environment，或为当前客户端启动一个独立实例",
+                hint: "owner 已断开时可自动接管；存活时显式传 takeover=true",
                 stage: "app");
         }
 
@@ -113,28 +134,46 @@ internal sealed class AppLaunchFlowOps
         UpdateTrackedApp(s);
     }
 
+    internal static bool EffectiveOwned(bool started, string ownership) =>
+        started || string.Equals(ownership, "ephemeral", StringComparison.Ordinal);
+
     private void RegisterTrackedApp(LaunchState s)
     {
         s.Tracked = new TrackedApp
         {
             Pid = s.Window!.Pid,
             OwnerClientId = _core._session.Clients.CurrentId,
+            OwnershipState = s.Ownership,
+            OwnerLastSeen = Environment.TickCount64,
             ClientKey = ClientSessionRegistry.ComputeClientKey(
                 _core._session.Clients.CurrentCwd, _core._session.Clients.CurrentRoots),
             ExePath = WindowManager.GetProcessPath(s.Window!.Pid),
             ContentPid = s.ContentPid,
             ContentExePath = s.ContentPath,
             Hwnd = s.Window!.Hwnd,
+            IsDialogRoot = WindowClassification.IsDialogWindow(s.Window!.Hwnd, IntPtr.Zero),
             Title = s.Window!.Title,
             StartedProcess = s.Started,
-            Owned = s.Started && s.CloseOnRelease,
+            Owned = EffectiveOwned(s.Started, s.Ownership),
             CloseWindowOnRelease = s.CloseOnRelease,
+            ClosePolicy = s.CloseOnRelease ? "on_release" : s.ClosePolicy,
             DedicatedProcess = s.Dedicated,
             TempProfile = s.TempProfile,
             Detached = s.Detached,
             Placement = WindowManager.GetPlacement(s.Window!.Hwnd),
             PlacementSaved = true,
+            PositionGuard = s.PositionGuard,
+            PositionGuardUntil = s.PositionGuard && s.PositionGuardTtlMs > 0
+                ? Environment.TickCount64 + s.PositionGuardTtlMs
+                : 0,
         };
+        TrackedWindow trackedWindow = s.Tracked.GetOrAddWindow(
+            s.Window!.Hwnd,
+            s.Window!.Title,
+            s.Window!.ClassName,
+            WindowClassification.IsDialogWindow(s.Window!.Hwnd, IntPtr.Zero),
+            s.Display.DeviceName);
+        trackedWindow.ClosePolicy = s.Tracked.ClosePolicy;
         _core._apps.Apps.Add(s.Tracked);
         _core._log.Info(
             $"接管应用 pid={s.Window!.Pid} started={s.Started} newInstance={s.NewInstance}");
@@ -142,14 +181,41 @@ internal sealed class AppLaunchFlowOps
 
     private static void UpdateTrackedApp(LaunchState s)
     {
-        bool hwndChanged = s.Tracked!.Hwnd != s.Window!.Hwnd;
-        s.Tracked.Hwnd = s.Window!.Hwnd;
-        s.Tracked.Title = s.Window!.Title;
-        s.Tracked.Owned |= s.Started && s.CloseOnRelease;
-        s.Tracked.CloseWindowOnRelease |= s.CloseOnRelease;
+        s.Tracked!.OwnerLastSeen = Environment.TickCount64;
+        s.Tracked.ClosePolicy = s.CloseOnRelease ? "on_release" : s.ClosePolicy;
+        bool isDialog = WindowClassification.IsDialogWindow(s.Window!.Hwnd, s.Tracked.Hwnd);
+        bool hwndChanged = s.Tracked.Hwnd != s.Window.Hwnd;
 
-        // 按 hwnd 接管对话框时，release 要还原的是这个对话框的位置，而不是主窗口的位置。
-        if (hwndChanged)
+        // 主窗口字段只允许被真正的主窗口覆盖；对话框只登记到 Windows[]。
+        if (!isDialog || s.Tracked.Hwnd == IntPtr.Zero)
+        {
+            bool wasDialogRoot = s.Tracked.IsDialogRoot;
+            s.Tracked.Hwnd = s.Window.Hwnd;
+            s.Tracked.Title = s.Window.Title;
+            s.Tracked.IsDialogRoot = isDialog && (wasDialogRoot || s.Tracked.Hwnd == s.Window.Hwnd);
+        }
+
+        s.Tracked.Owned |= EffectiveOwned(s.Started, s.Ownership);
+        s.Tracked.OwnershipState = s.Ownership;
+        s.Tracked.Detached = s.Detached;
+        s.Tracked.CloseWindowOnRelease |= s.CloseOnRelease;
+        s.Tracked.PositionGuard |= s.PositionGuard;
+
+        if (s.PositionGuard && s.PositionGuardTtlMs > 0)
+        {
+            s.Tracked.PositionGuardUntil = Environment.TickCount64 + s.PositionGuardTtlMs;
+        }
+
+        // placement 按窗口保存：对话框只登记自己的原始位置，绝不覆盖主窗口。
+        TrackedWindow trackedWindow = s.Tracked.GetOrAddWindow(
+            s.Window.Hwnd,
+            s.Window.Title,
+            s.Window.ClassName,
+            isDialog,
+            s.Display.DeviceName);
+        trackedWindow.ClosePolicy = s.Tracked.ClosePolicy;
+
+        if (hwndChanged && !s.Tracked.PlacementSaved)
         {
             s.Tracked.Placement = WindowManager.GetPlacement(s.Window.Hwnd);
             s.Tracked.PlacementSaved = true;

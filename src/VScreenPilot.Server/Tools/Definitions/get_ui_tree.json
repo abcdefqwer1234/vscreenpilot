@@ -37,6 +37,21 @@
       "new_snapshot": {
         "type": "boolean",
         "description": "Advance the ref generation. Default false: keep existing refs valid."
+      },
+      "time_budget_ms": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 60000,
+        "description": "Per-call traversal budget. Default 3000."
+      },
+      "cursor": {
+        "type": "string",
+        "description": "Numeric DFS offset returned as next_cursor. Rebuilds the tree and returns the next page."
+      },
+      "root_strategy": {
+        "type": "string",
+        "enum": ["auto", "main", "active_popup", "largest"],
+        "description": "Default auto: modal/owned dialog if present, otherwise the main window."
       }
     }
   },
@@ -115,6 +130,16 @@
           "boolean",
           "null"
         ]
+      },
+      "next_cursor": {
+        "type": ["string", "null"]
+      },
+      "root_reason": {
+        "type": ["string", "null"]
+      },
+      "truncated_at_ref": {
+        "type": ["string", "null"],
+        "description": "Last ref included in the returned tree when truncated=true."
       }
     },
     "additionalProperties": true

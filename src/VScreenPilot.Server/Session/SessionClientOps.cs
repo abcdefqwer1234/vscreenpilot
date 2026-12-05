@@ -34,7 +34,8 @@ internal sealed class SessionClientOps
         {
             foreach (TrackedApp app in _host._apps.Snapshot())
             {
-                if (!app.Recovered ||
+                if ((!app.Recovered &&
+                     !string.Equals(app.OwnershipState, "orphaned", StringComparison.Ordinal)) ||
                     string.IsNullOrWhiteSpace(app.ClientKey) ||
                     !keySet.Contains(app.ClientKey))
                 {
@@ -122,6 +123,16 @@ internal sealed class SessionClientOps
         string clientId = client?.Id ?? "c0";
         DropClientRefs(clientId);
 
+        lock (_host._gate)
+        {
+            foreach (TrackedApp app in _host._apps.Where(app =>
+                         string.Equals(app.OwnerClientId, clientId, StringComparison.Ordinal)))
+            {
+                app.OwnershipState = "orphaned";
+                app.OwnerLastSeen = Environment.TickCount64;
+            }
+        }
+
         if (!includeApps || !HasOwnedApps(clientId))
         {
             _host.ArtifactOps.SweepArtifactsPeriodically();
@@ -146,7 +157,8 @@ internal sealed class SessionClientOps
                 _host.LifecycleOps.ReleaseEnvironment(
                     keepDisplay: true,
                     onDirty: "abort",
-                    allowDataLoss: false);
+                    allowDataLoss: false,
+                    trigger: ReleaseTrigger.Disconnect);
             }
             catch (Exception exception)
             {
@@ -223,7 +235,8 @@ internal sealed class SessionClientOps
                     _host.LifecycleOps.ReleaseEnvironment(
                         keepDisplay: true,
                         onDirty: "force",
-                        allowDataLoss: true);
+                        allowDataLoss: true,
+                        trigger: ReleaseTrigger.Disconnect);
                 }
 
                 _host._log.Warn($"已回收孤儿窗口 client={clientId}");

@@ -25,6 +25,46 @@ public sealed class AppState
     public bool Detached { get; set; }
     public string TempProfile { get; set; } = string.Empty;
     public string ClientKey { get; set; } = string.Empty;
+    public string OwnershipState { get; set; } = string.Empty;
+    public string ClosePolicy { get; set; } = string.Empty;
+    public long OwnerLastSeen { get; set; }
+    public List<WindowState> Windows { get; } = new();
+}
+
+public sealed class WindowPlacementState
+{
+    public int ShowCmd { get; set; }
+    public int MinX { get; set; }
+    public int MinY { get; set; }
+    public int MaxX { get; set; }
+    public int MaxY { get; set; }
+    public int Left { get; set; }
+    public int Top { get; set; }
+    public int Right { get; set; }
+    public int Bottom { get; set; }
+}
+
+public sealed class WindowState
+{
+    public long Hwnd { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string ClassName { get; set; } = string.Empty;
+    public bool IsDialog { get; set; }
+    public int ShowCmd { get; set; }
+    public int MinX { get; set; }
+    public int MinY { get; set; }
+    public int MaxX { get; set; }
+    public int MaxY { get; set; }
+    public int Left { get; set; }
+    public int Top { get; set; }
+    public int Right { get; set; }
+    public int Bottom { get; set; }
+    public string OriginalDisplayDevice { get; set; } = string.Empty;
+    public bool PositionGuard { get; set; }
+    public string ClosePolicy { get; set; } = string.Empty;
+    public bool Alive { get; set; } = true;
+    public WindowPlacementState? OriginalPlacement { get; set; }
+    public WindowPlacementState? CurrentPlacement { get; set; }
 }
 
 public sealed class SessionState
@@ -111,6 +151,9 @@ public sealed class StateStore : ISessionStateStore
                     ["hwnd"] = app.Hwnd,
                     ["launchedByUs"] = app.LaunchedByUs,
                     ["ownerClientId"] = app.OwnerClientId,
+                    ["ownership"] = app.OwnershipState,
+                    ["closePolicy"] = app.ClosePolicy,
+                    ["ownerLastSeen"] = app.OwnerLastSeen,
                     ["dedicated"] = app.Dedicated,
                     ["detached"] = app.Detached,
                     ["tempProfile"] = app.TempProfile,
@@ -119,12 +162,13 @@ public sealed class StateStore : ISessionStateStore
                     ["min"] = new JsonArray(app.MinX, app.MinY),
                     ["max"] = new JsonArray(app.MaxX, app.MaxY),
                     ["normal"] = new JsonArray(app.Left, app.Top, app.Right, app.Bottom),
+                    ["windows"] = BuildWindowsJson(app),
                 });
             }
 
             var root = new JsonObject
             {
-                ["version"] = 2,
+                ["version"] = 3,
                 ["pid"] = state.Pid,
                 ["startedAt"] = state.StartedAt,
                 ["savedAt"] = DateTimeOffset.UtcNow.ToString("O"),
@@ -149,6 +193,57 @@ public sealed class StateStore : ISessionStateStore
             _log.Warn($"写入状态失败: {exception.Message}");
         }
     }
+
+    private static JsonArray BuildWindowsJson(AppState app)
+    {
+        var windows = new JsonArray();
+
+        foreach (WindowState window in app.Windows)
+        {
+            windows.Add((JsonNode)BuildWindowStateJson(window));
+        }
+
+        return windows;
+    }
+
+    private static JsonObject BuildWindowStateJson(WindowState window)
+    {
+        WindowPlacementState fallback = new()
+        {
+            ShowCmd = window.ShowCmd,
+            MinX = window.MinX,
+            MinY = window.MinY,
+            MaxX = window.MaxX,
+            MaxY = window.MaxY,
+            Left = window.Left,
+            Top = window.Top,
+            Right = window.Right,
+            Bottom = window.Bottom,
+        };
+
+        return new JsonObject
+        {
+            ["hwnd"] = window.Hwnd,
+            // 不持久化 title：与 app 级相同的隐私约束。
+            ["class"] = window.ClassName,
+            ["is_dialog"] = window.IsDialog,
+            ["original_placement"] = BuildPlacementJson(window.OriginalPlacement ?? fallback),
+            ["current_placement"] = BuildPlacementJson(window.CurrentPlacement ?? fallback),
+            ["original_display_device"] = window.OriginalDisplayDevice,
+            ["position_policy"] = window.PositionGuard,
+            ["close_policy"] = window.ClosePolicy,
+            ["alive"] = window.Alive,
+        };
+    }
+
+    private static JsonObject BuildPlacementJson(WindowPlacementState placement) =>
+        new()
+        {
+            ["showCmd"] = placement.ShowCmd,
+            ["min"] = new JsonArray(placement.MinX, placement.MinY),
+            ["max"] = new JsonArray(placement.MaxX, placement.MaxY),
+            ["normal"] = new JsonArray(placement.Left, placement.Top, placement.Right, placement.Bottom),
+        };
 
     public SessionState? Load()
     {
@@ -224,6 +319,15 @@ public sealed class StateStore : ISessionStateStore
             OwnerClientId = app.TryGetProperty("ownerClientId", out var owner)
                 ? owner.GetString() ?? string.Empty
                 : string.Empty,
+            OwnershipState = app.TryGetProperty("ownership", out var ownership)
+                ? ownership.GetString() ?? string.Empty
+                : string.Empty,
+            ClosePolicy = app.TryGetProperty("closePolicy", out var closePolicy)
+                ? closePolicy.GetString() ?? string.Empty
+                : string.Empty,
+            OwnerLastSeen = app.TryGetProperty("ownerLastSeen", out var ownerLastSeen)
+                ? ownerLastSeen.GetInt64()
+                : 0,
             Dedicated = app.TryGetProperty("dedicated", out var dedicated) && dedicated.GetBoolean(),
             Detached = app.TryGetProperty("detached", out var detached) && detached.GetBoolean(),
             TempProfile = app.TryGetProperty("tempProfile", out var tempProfile)
@@ -255,7 +359,88 @@ public sealed class StateStore : ISessionStateStore
             entry.Bottom = normal[3].GetInt32();
         }
 
+        if (app.TryGetProperty("windows", out var windows) &&
+            windows.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement window in windows.EnumerateArray())
+            {
+                entry.Windows.Add(ParseWindow(window));
+            }
+        }
+
         return entry;
+    }
+
+    private static WindowState ParseWindow(JsonElement window)
+    {
+        var entry = new WindowState
+        {
+            Hwnd = window.TryGetProperty("hwnd", out var hwnd) ? hwnd.GetInt64() : 0,
+            ClassName = window.TryGetProperty("class", out var className)
+                ? className.GetString() ?? string.Empty
+                : string.Empty,
+            IsDialog = window.TryGetProperty("is_dialog", out var isDialog) && isDialog.GetBoolean(),
+            OriginalDisplayDevice = window.TryGetProperty("original_display_device", out var device)
+                ? device.GetString() ?? string.Empty
+                : string.Empty,
+            PositionGuard = window.TryGetProperty("position_policy", out var guard) && guard.GetBoolean(),
+            ClosePolicy = window.TryGetProperty("close_policy", out var policy)
+                ? policy.GetString() ?? string.Empty
+                : string.Empty,
+            Alive = !window.TryGetProperty("alive", out var alive) || alive.GetBoolean(),
+        };
+
+        if (window.TryGetProperty("original_placement", out var original))
+        {
+            entry.OriginalPlacement = ParsePlacement(original);
+        }
+
+        if (window.TryGetProperty("current_placement", out var current))
+        {
+            entry.CurrentPlacement = ParsePlacement(current);
+        }
+
+        WindowPlacementState flat = entry.CurrentPlacement ?? entry.OriginalPlacement ?? new WindowPlacementState();
+        entry.ShowCmd = flat.ShowCmd;
+        entry.MinX = flat.MinX;
+        entry.MinY = flat.MinY;
+        entry.MaxX = flat.MaxX;
+        entry.MaxY = flat.MaxY;
+        entry.Left = flat.Left;
+        entry.Top = flat.Top;
+        entry.Right = flat.Right;
+        entry.Bottom = flat.Bottom;
+        return entry;
+    }
+
+    private static WindowPlacementState ParsePlacement(JsonElement placement)
+    {
+        var state = new WindowPlacementState
+        {
+            ShowCmd = placement.TryGetProperty("showCmd", out var showCmd) ? showCmd.GetInt32() : 1,
+        };
+
+        if (TryReadArray(placement, "min", 2, out var min))
+        {
+            state.MinX = min[0].GetInt32();
+            state.MinY = min[1].GetInt32();
+        }
+
+        if (TryReadArray(placement, "max", 2, out var max))
+        {
+            state.MaxX = max[0].GetInt32();
+            state.MaxY = max[1].GetInt32();
+        }
+
+        if (TryReadArray(placement, "normal", 4, out var normal))
+        {
+            state.Left = normal[0].GetInt32();
+            state.Top = normal[1].GetInt32();
+            state.Right = normal[2].GetInt32();
+            state.Bottom = normal[3].GetInt32();
+        }
+
+        return state;
     }
 
     private static bool TryReadArray(

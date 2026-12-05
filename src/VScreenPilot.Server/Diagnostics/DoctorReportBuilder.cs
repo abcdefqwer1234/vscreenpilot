@@ -19,7 +19,7 @@ internal sealed record DoctorDriverFacts(JsonObject? Status, bool Ok, bool Open)
 /// <summary>环境相关检查事实。</summary>
 internal sealed record DoctorEnvFacts(
     bool PowerPointFound, string PowerPointDetail, bool ArtifactsWritable, string ArtifactsDetail,
-    DisplayInfo? Parsec);
+    DisplayInfo? Parsec, bool OcrReady = true, string OcrDetail = "ok");
 
 /// <summary>`--doctor` 的只读诊断输出。字段、checks 与退出码属于冻结契约。</summary>
 internal static class DoctorReportBuilder
@@ -44,22 +44,50 @@ internal static class DoctorReportBuilder
 
         bool powerPointFound = ProbePowerPoint(out string powerPointDetail);
         (bool artifactsWritable, string artifactsDetail) = ProbeArtifactsWritable();
+        (bool ocrReady, string ocrDetail) = ProbeOcrAssets();
 
         AddChecks(
             checks,
             new DoctorDriverFacts(driver, driverOk, driverOpen),
-            new DoctorEnvFacts(powerPointFound, powerPointDetail, artifactsWritable, artifactsDetail, parsec));
+            new DoctorEnvFacts(
+                powerPointFound, powerPointDetail, artifactsWritable, artifactsDetail,
+                parsec, ocrReady, ocrDetail));
         result["checks"] = checks;
 
-        // 旧实现只看 driver.status，忽略 driver.open=false，会误报 OK。
-        bool ok = driverOk && driverOpen && Environment.UserInteractive;
-        result["ok"] = ok;
+        string mode = (Environment.GetEnvironmentVariable("VSP_DISPLAY_MODE") ?? "virtual")
+            .Trim().ToLowerInvariant();
+        bool physical = mode == "physical";
+        bool displayReady = physical || parsec is not null;
 
-        if (!ok)
+        // 驱动、交互桌面、artifact 与 OCR 资产是必须项；Office/虚拟屏只作为可选检查。
+        // physical 模式不依赖 VDD，因此 VDD 故障不应让 overall_ready 永久失败。
+        bool ok = (!physical ? driverOk && driverOpen : true) &&
+                  Environment.UserInteractive && artifactsWritable && ocrReady;
+        result["ok"] = ok;
+        result["display_mode"] = mode;
+        result["display_ready"] = displayReady;
+        result["overall_ready"] = ok && displayReady;
+
+        if (result["display"] is JsonObject display)
         {
-            result["hint"] = driverOk
-                ? "驱动状态正常但设备打不开，或有检查项失败；查看 checks[]"
-                : "驱动未就绪，请运行 scripts/install-driver.ps1";
+            display["mode"] = mode;
+            display["ready"] = displayReady;
+            display["state"] = parsec is not null ? "ready" : physical ? "ready" : "absent";
+        }
+
+        if (!ok || !displayReady)
+        {
+            uint problem = driver["pnp_problem_code"]?.GetValue<uint>() ?? 0;
+
+            result["hint"] = problem == 43
+                ? "VDD 设备处于 CM_PROB_FAILED_POST_START(43)；运行 --recover-display 重启设备"
+                : !driverOk
+                    ? "驱动未就绪；先运行 --doctor 查看设备/接口状态，必要时 --recover-display 或 install-driver.ps1"
+                    : !driverOpen
+                        ? "驱动状态正常但控制句柄打不开；检查权限或设备占用"
+                        : !displayReady
+                            ? "当前没有可操作工作区；运行 ensure_display 挂载虚拟屏，或使用 VSP_DISPLAY_MODE=physical"
+                            : "有检查项失败；查看 checks[]";
         }
 
         Console.Out.WriteLine(result.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
@@ -154,18 +182,26 @@ internal static class DoctorReportBuilder
 
     private static (JsonObject Driver, bool Ok, bool Open) ProbeDriver()
     {
-        string driverStatus;
+        VddStatusDetail detail;
 
         try
         {
-            driverStatus = VddDevice.QueryStatus().ToString();
+            detail = VddDevice.QueryStatusDetail();
         }
         catch (Exception exception)
         {
-            driverStatus = $"Error: {exception.Message}";
+            detail = new VddStatusDetail(
+                VddDeviceStatus.NotInstalled, 0, DevicePresent: false, InterfacePresent: false);
+            LogSink.Debug($"QueryStatusDetail 失败: {exception.Message}");
         }
 
-        var driver = new JsonObject { ["status"] = driverStatus };
+        var driver = new JsonObject
+        {
+            ["status"] = detail.Status.ToString(),
+            ["device_present"] = detail.DevicePresent,
+            ["interface_present"] = detail.InterfacePresent,
+            ["pnp_problem_code"] = detail.ProblemCode == 0 ? null : detail.ProblemCode,
+        };
 
         try
         {
@@ -177,20 +213,25 @@ internal static class DoctorReportBuilder
                 driver["version"] = version >= 0
                     ? $"{((version >> 16) & 0xFFFF)}.{version & 0xFFFF}"
                     : null;
+                driver["faulted"] = vdd.IsFaulted;
+                driver["last_io_ms"] = vdd.LastIoMs;
+                driver["last_io_error"] = vdd.LastIoError;
             }
             else
             {
                 driver["open"] = false;
                 driver["open_error"] = openError;
+                driver["open_error_kind"] = detail.InterfacePresent ? "win32" : "interface_absent";
             }
         }
         catch (Exception exception)
         {
             driver["open"] = false;
             driver["open_error"] = exception.Message;
+            driver["open_error_kind"] = "hresult";
         }
 
-        bool driverOk = string.Equals(driverStatus, "Ok", StringComparison.Ordinal);
+        bool driverOk = detail.IsOk;
         bool driverOpen = driver["open"]?.GetValue<bool>() == true;
         return (driver, driverOk, driverOpen);
     }
@@ -231,8 +272,31 @@ internal static class DoctorReportBuilder
                 ["dpi"] = primary.Dpi,
             };
 
+        // virtual_screen 只表示当前虚拟屏；桌面并集放 desktop_bounds。
+        result["virtual_screen"] = parsec is null
+            ? new JsonObject { ["monitors"] = 0 }
+            : new JsonObject
+            {
+                ["x"] = parsec.X,
+                ["y"] = parsec.Y,
+                ["width"] = parsec.Width,
+                ["height"] = parsec.Height,
+                ["monitors"] = 1,
+            };
+
+        DisplayTopology.WorkAreaInfo workArea = DisplayTopology.PrimaryWorkArea();
+        result["work_area"] = new JsonObject
+        {
+            ["x"] = workArea.X,
+            ["y"] = workArea.Y,
+            ["width"] = workArea.Width,
+            ["height"] = workArea.Height,
+            ["dpi"] = workArea.Dpi,
+            ["device"] = workArea.Device,
+        };
+
         (int x, int y, int width, int height) = DisplayTopology.VirtualScreenBounds();
-        result["virtual_screen"] = new JsonObject
+        result["desktop_bounds"] = new JsonObject
         {
             ["x"] = x,
             ["y"] = y,
@@ -240,6 +304,55 @@ internal static class DoctorReportBuilder
             ["height"] = height,
             ["monitors"] = NativeMethods.GetSystemMetrics(80),
         };
+        result["supported_modes"] = new JsonArray(
+            DisplayTopology.EnumerateModes(parsec?.DeviceName)
+                .Select(mode => (JsonNode?)JsonValue.Create(mode))
+                .ToArray());
+
+        uint? lastWudfEventId = WudfEventProbe.TryGetLastEventId(out uint wudfEventId)
+            ? wudfEventId
+            : null;
+
+        result["display"] = new JsonObject
+        {
+            ["device"] = parsec?.DeviceName,
+            ["device_present"] = null,
+            ["interface_present"] = null,
+            ["device_status"] = null,
+            ["pnp_problem_code"] = null,
+            ["control_open"] = null,
+            ["open_error_kind"] = null,
+            ["last_wudf_event_id"] = lastWudfEventId,
+            ["last_geometry"] = parsec is null
+                ? null
+                : new JsonObject
+                {
+                    ["x"] = parsec.X,
+                    ["y"] = parsec.Y,
+                    ["width"] = parsec.Width,
+                    ["height"] = parsec.Height,
+                },
+            ["last_io_ms"] = null,
+            ["last_io_error"] = null,
+            ["recovery_attempts"] = 0,
+            ["recovery_stage"] = null,
+            ["last_recovery_result"] = null,
+            ["last_recovery_error"] = null,
+        };
+
+        // display 段与 driver 段共享同一份 PnP 事实。
+        if (result["driver"] is JsonObject driver)
+        {
+            var display = (JsonObject)result["display"]!;
+            display["device_present"] = driver["device_present"]?.DeepClone();
+            display["interface_present"] = driver["interface_present"]?.DeepClone();
+            display["device_status"] = driver["status"]?.DeepClone();
+            display["pnp_problem_code"] = driver["pnp_problem_code"]?.DeepClone();
+            display["control_open"] = driver["open"]?.DeepClone();
+            display["open_error_kind"] = driver["open_error_kind"]?.DeepClone();
+            display["last_io_ms"] = driver["last_io_ms"]?.DeepClone();
+            display["last_io_error"] = driver["last_io_error"]?.DeepClone();
+        }
 
         StateStore stateStore = new(log);
         result["state_file"] = stateStore.FilePath;
@@ -277,6 +390,26 @@ internal static class DoctorReportBuilder
         }
     }
 
+    /// <summary>安装包/portable 必须自带 PaddleOCR 原生库与模型；只检查资产，不加载引擎。</summary>
+    private static (bool Ok, string Detail) ProbeOcrAssets()
+    {
+        string baseDir = AppContext.BaseDirectory;
+        string[] required =
+        {
+            Path.Combine(baseDir, "PaddleOCR.dll"),
+            Path.Combine(baseDir, "paddle_inference.dll"),
+            Path.Combine(baseDir, "inference", "ppocr_keys.txt"),
+        };
+        var missing = required
+            .Where(path => !File.Exists(path))
+            .Select(path => Path.GetRelativePath(baseDir, path))
+            .ToList();
+
+        return missing.Count == 0
+            ? (true, "PaddleOCR.dll + inference present")
+            : (false, $"missing: {string.Join(", ", missing)}");
+    }
+
     private static void AddChecks(
         JsonArray checks, DoctorDriverFacts driver, DoctorEnvFacts env)
     {
@@ -290,11 +423,30 @@ internal static class DoctorReportBuilder
                 : driver.Status?["open_error"]?.ToString());
         AddCheck(
             checks,
+            "display.device",
+            driver.Ok,
+            driver.Status?["status"]?.GetValue<string>());
+        AddCheck(
+            checks,
+            "display.control_open",
+            driver.Open,
+            driver.Status?["open_error_kind"]?.GetValue<string>()
+                ?? driver.Status?["version"]?.GetValue<string>());
+        AddCheck(
+            checks,
             "session.interactive",
             Environment.UserInteractive,
             Environment.UserInteractive ? "ok" : "non-interactive session");
         AddCheck(checks, "office.powerpoint", env.PowerPointFound, env.PowerPointDetail);
         AddCheck(checks, "artifacts.writable", env.ArtifactsWritable, env.ArtifactsDetail);
+        AddCheck(checks, "ocr.paddle", env.OcrReady, env.OcrDetail);
+        AddCheck(
+            checks,
+            "display.mounted",
+            env.Parsec is not null,
+            env.Parsec is null
+                ? "not mounted"
+                : $"{(int)env.Parsec.X},{(int)env.Parsec.Y} {env.Parsec.Width}x{env.Parsec.Height}");
         AddCheck(
             checks,
             "virtual_display",

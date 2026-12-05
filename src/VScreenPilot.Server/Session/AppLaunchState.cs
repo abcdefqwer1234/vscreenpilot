@@ -31,6 +31,13 @@ internal sealed class LaunchState
     public string Fit { get; init; } = "clamp";
     public int? Pid { get; set; }
     public long? TargetHwnd { get; init; }
+    public bool PositionGuard { get; init; }
+    public bool Takeover { get; init; }
+    public bool AttachOnly { get; init; }
+    public string Ownership { get; init; } = "managed";
+    public string ClosePolicy { get; init; } = "never";
+    public int PositionGuardTtlMs { get; init; }
+    public bool? RequestedCloseOnRelease { get; init; }
     public DisplayInfo Display { get; set; } = null!;
     public IntPtr UserForeground { get; init; }
     public WindowInfo? Window { get; set; }
@@ -56,6 +63,11 @@ internal sealed class LaunchState
     public OptionalBoundsView AppliedBounds { get; set; } =
         new(null, null, null, null);
     public WindowInfo? After { get; set; }
+    public List<WindowInfo> CandidateWindows { get; } = new();
+    public bool? Placed { get; set; }
+    public string? PlacementError { get; set; }
+    public bool ChildWindow { get; set; }
+    public int? ParentPid { get; set; }
     public List<string> Warnings { get; } = new();
     public bool? DocumentReady { get; set; }
     public string DocumentReason { get; set; } = string.Empty;

@@ -23,9 +23,8 @@ internal sealed class SessionInspectOps
 
     public JsonObject ListWindows(WindowQuery query)
     {
-        // 只读工具：不主动挂载虚拟屏。没有虚拟屏时 on_display 一律 false，由调用方决定是否 launch。
-        // 只认本会话自己的虚拟屏设备，避免多 profile 时把别人的屏当成自己的。
-        DisplayInfo? display = _host.VirtualDisplay;
+        // 只读工具：不主动挂载虚拟屏。physical 模式下 OwnDisplay 返回主屏工作区。
+        DisplayInfo? display = _host._display.OwnDisplay();
 
         if (display is null && !string.IsNullOrEmpty(_host._display.State.DeviceName))
         {
@@ -69,15 +68,20 @@ internal sealed class SessionInspectOps
             }
 
             string name = ResolveProcessName(window.Pid, nameCache);
-            string? title = tracked ? window.Title : null;
-            IntPtr owner = NativeMethods.GetWindow(window.Hwnd, NativeMethods.GwOwner);
+            string realTitle = window.Title;
 
-            if (!string.IsNullOrWhiteSpace(query.TitleContains) &&
-                (title is null ||
-                 !title.Contains(query.TitleContains, StringComparison.OrdinalIgnoreCase)))
+            // 先用真实标题过滤，再决定是否脱敏；否则未跟踪窗口的 title_contains 永远不命中。
+            bool titleMatch = !string.IsNullOrWhiteSpace(query.TitleContains) &&
+                              realTitle.Contains(query.TitleContains, StringComparison.OrdinalIgnoreCase);
+
+            if (!string.IsNullOrWhiteSpace(query.TitleContains) && !titleMatch)
             {
                 continue;
             }
+
+            bool revealTitle = tracked || query.IncludeTitles;
+            string? title = revealTitle ? realTitle : null;
+            IntPtr owner = NativeMethods.GetWindow(window.Hwnd, NativeMethods.GwOwner);
 
             var row = new JsonObject
             {
@@ -92,6 +96,7 @@ internal sealed class SessionInspectOps
                 ["main"] = apps.Any(app => _host.ClientOps.IsOwned(app) && app.Hwnd == window.Hwnd),
                 ["on_display"] = onDisplay,
                 ["elevated"] = IsTargetElevated(window.Pid, elevatedCache),
+                ["title_match"] = titleMatch ? true : null,
                 ["bounds"] = new JsonObject
                 {
                     ["x"] = window.Rect.Left,
@@ -101,10 +106,11 @@ internal sealed class SessionInspectOps
                 },
             };
 
-            if (!tracked)
+            if (!revealTitle)
             {
-                // 非本会话窗口不回传标题，避免把用户主屏的邮件/文档名带进模型上下文。
+                // 默认不回传未接管窗口标题；title_match 已足够让调用方发现并 attach。
                 row["title_redacted"] = true;
+                row["title_redacted_reason"] = "untracked_window";
             }
 
             rows.Add((onDisplay, window.Area, row));
@@ -365,6 +371,7 @@ internal sealed record WindowQuery
     public string Scope { get; init; } = "all";
     public bool IncludeOffscreen { get; init; } = true;
     public string? TitleContains { get; init; }
+    public bool IncludeTitles { get; init; }
     public int Limit { get; init; } = 200;
 }
 

@@ -9,9 +9,14 @@ internal sealed class MsaaWalker
 {
     private readonly List<MsaaComOps.Node> _nodes = new();
     private readonly int _limit;
+    private readonly int _maxDepth;
     private bool _truncated;
 
-    public MsaaWalker(int limit) => _limit = limit;
+    public MsaaWalker(int limit, int maxDepth = MsaaService.DefaultMaxDepth)
+    {
+        _limit = limit;
+        _maxDepth = Math.Clamp(maxDepth, 1, 32);
+    }
 
     public IReadOnlyList<MsaaComOps.Node> Nodes => _nodes;
 
@@ -19,7 +24,7 @@ internal sealed class MsaaWalker
 
     public void Walk(IAccessible parent, int depth)
     {
-        if (_nodes.Count >= _limit || depth > MsaaService.MaxDepth)
+        if (_nodes.Count >= _limit || depth > _maxDepth)
         {
             _truncated = true;
             return;

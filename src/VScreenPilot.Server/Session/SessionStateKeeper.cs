@@ -3,6 +3,7 @@ using VScreenPilot.Apps;
 using VScreenPilot.Infrastructure;
 using VScreenPilot.Server.Infrastructure;
 using VScreenPilot.Interop;
+using VScreenPilot.Platform.Displays;
 using VScreenPilot.Platform.Windows;
 using VScreenPilot.Platform.Logging;
 
@@ -41,7 +42,7 @@ internal sealed class SessionStateKeeper
 
             foreach (TrackedApp app in _host.Apps.Snapshot())
             {
-                state.Apps.Add(new AppState
+                var appState = new AppState
                 {
                     Pid = app.Pid,
                     ExePath = app.ExePath,
@@ -49,6 +50,13 @@ internal sealed class SessionStateKeeper
                     Hwnd = app.Hwnd.ToInt64(),
                     LaunchedByUs = app.StartedProcess,
                     OwnerClientId = app.OwnerClientId,
+                    OwnershipState = string.IsNullOrEmpty(app.OwnershipState)
+                        ? app.Detached ? "detached" : app.Owned ? "managed" : "attached"
+                        : app.OwnershipState,
+                    ClosePolicy = string.IsNullOrEmpty(app.ClosePolicy)
+                        ? app.CloseWindowOnRelease ? "on_release" : "never"
+                        : app.ClosePolicy,
+                    OwnerLastSeen = app.OwnerLastSeen,
                     Dedicated = app.DedicatedProcess,
                     Detached = app.Detached,
                     TempProfile = app.TempProfile ?? string.Empty,
@@ -62,12 +70,66 @@ internal sealed class SessionStateKeeper
                     Top = app.Placement.normalPosition.Top,
                     Right = app.Placement.normalPosition.Right,
                     Bottom = app.Placement.normalPosition.Bottom,
-                });
+                };
+
+                foreach (TrackedWindow window in app.Windows)
+                {
+                    NativeMethods.WINDOWPLACEMENT placement = window.OriginalSaved
+                        ? window.OriginalPlacement
+                        : window.CurrentPlacement;
+                    appState.Windows.Add(new WindowState
+                    {
+                        Hwnd = window.Hwnd.ToInt64(),
+                        Title = window.Title,
+                        ClassName = window.ClassName,
+                        IsDialog = window.IsDialog,
+                        ShowCmd = placement.showCmd,
+                        MinX = placement.minPosition.X,
+                        MinY = placement.minPosition.Y,
+                        MaxX = placement.maxPosition.X,
+                        MaxY = placement.maxPosition.Y,
+                        Left = placement.normalPosition.Left,
+                        Top = placement.normalPosition.Top,
+                        Right = placement.normalPosition.Right,
+                        Bottom = placement.normalPosition.Bottom,
+                        OriginalDisplayDevice = window.OriginalDisplayDevice,
+                        PositionGuard = window.PositionGuard,
+                        ClosePolicy = string.IsNullOrEmpty(window.ClosePolicy) ||
+                                      string.Equals(window.ClosePolicy, "inherit", StringComparison.Ordinal)
+                            ? string.IsNullOrEmpty(app.ClosePolicy)
+                                ? app.CloseWindowOnRelease ? "on_release" : "never"
+                                : app.ClosePolicy
+                            : window.ClosePolicy,
+                        Alive = window.Alive,
+                        OriginalPlacement = ToPlacementState(window.OriginalSaved
+                            ? window.OriginalPlacement
+                            : placement),
+                        CurrentPlacement = ToPlacementState(window.CurrentSaved
+                            ? window.CurrentPlacement
+                            : placement),
+                    });
+                }
+
+                state.Apps.Add(appState);
             }
 
             _host.Store.Save(state);
         }
     }
+
+    private static WindowPlacementState ToPlacementState(NativeMethods.WINDOWPLACEMENT placement) =>
+        new()
+        {
+            ShowCmd = placement.showCmd,
+            MinX = placement.minPosition.X,
+            MinY = placement.minPosition.Y,
+            MaxX = placement.maxPosition.X,
+            MaxY = placement.maxPosition.Y,
+            Left = placement.normalPosition.Left,
+            Top = placement.normalPosition.Top,
+            Right = placement.normalPosition.Right,
+            Bottom = placement.normalPosition.Bottom,
+        };
 
     public void Recover()
     {
@@ -109,61 +171,107 @@ internal sealed class SessionStateKeeper
         foreach (AppState app in state.Apps)
         {
             var hwnd = new IntPtr(app.Hwnd);
-            if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
-            {
-                continue;
-            }
+            bool mainAlive = hwnd != IntPtr.Zero && NativeMethods.IsWindow(hwnd);
 
-            // 句柄可能已被系统复用：必须确认仍属于记录中的进程。
-            _ = NativeMethods.GetWindowThreadProcessId(hwnd, out uint ownerPid);
-            if (ownerPid != (uint)app.Pid)
+            if (mainAlive)
             {
-                _host.Log.Warn($"崩溃恢复跳过已复用的窗口句柄 0x{app.Hwnd:X} (pid={app.Pid})");
-                continue;
-            }
+                // 句柄可能已被系统复用：必须确认仍属于记录中的进程。
+                _ = NativeMethods.GetWindowThreadProcessId(hwnd, out uint ownerPid);
+                mainAlive = ownerPid == (uint)app.Pid;
 
-            var placement = new NativeMethods.WINDOWPLACEMENT
-            {
-                length = Marshal.SizeOf<NativeMethods.WINDOWPLACEMENT>(),
-                flags = 0,
-                showCmd = app.ShowCmd,
-                minPosition = new NativeMethods.POINT { X = app.MinX, Y = app.MinY },
-                maxPosition = new NativeMethods.POINT { X = app.MaxX, Y = app.MaxY },
-                normalPosition = new NativeMethods.RECT
+                if (!mainAlive)
                 {
-                    Left = app.Left,
-                    Top = app.Top,
-                    Right = app.Right,
-                    Bottom = app.Bottom,
-                },
+                    _host.Log.Warn($"崩溃恢复跳过已复用的窗口句柄 0x{app.Hwnd:X} (pid={app.Pid})");
+                }
+            }
+
+            List<(IntPtr Hwnd, NativeMethods.WINDOWPLACEMENT Placement, WindowState? State)> windows = new();
+
+            if (app.Windows.Count > 0)
+            {
+                foreach (WindowState window in app.Windows)
+                {
+                    var windowHwnd = new IntPtr(window.Hwnd);
+
+                    if (windowHwnd == IntPtr.Zero || !NativeMethods.IsWindow(windowHwnd))
+                    {
+                        continue;
+                    }
+
+                    _ = NativeMethods.GetWindowThreadProcessId(windowHwnd, out uint windowPid);
+
+                    if (windowPid != (uint)app.Pid)
+                    {
+                        continue;
+                    }
+
+                    windows.Add((windowHwnd, ToPlacement(window), window));
+                }
+            }
+
+            // 主窗口已关闭但对话框仍存活时，app 仍然可恢复；不能只看 app.Hwnd。
+            if (windows.Count == 0 && mainAlive)
+            {
+                windows.Add((hwnd, ToPlacement(app), null));
+            }
+
+            if (windows.Count == 0)
+            {
+                continue;
+            }
+
+            var tracked = new TrackedApp
+            {
+                Pid = app.Pid,
+                OwnerClientId = app.OwnerClientId,
+                OwnershipState = string.IsNullOrEmpty(app.OwnershipState) ? "recovered" : app.OwnershipState,
+                OwnerLastSeen = app.OwnerLastSeen,
+                ExePath = app.ExePath,
+                Hwnd = hwnd,
+                Title = WindowManager.GetTitle(hwnd),
+                StartedProcess = app.LaunchedByUs,
+                Owned = false,
+                CloseWindowOnRelease = string.Equals(
+                    app.ClosePolicy, "on_release", StringComparison.Ordinal),
+                ClosePolicy = string.IsNullOrEmpty(app.ClosePolicy) ? "never" : app.ClosePolicy,
+                DedicatedProcess = app.Dedicated,
+                Detached = app.Detached,
+                TempProfile = string.IsNullOrWhiteSpace(app.TempProfile) ? null : app.TempProfile,
+                ClientKey = app.ClientKey,
+                Recovered = true,
+                Placement = ToPlacement(app),
+                PlacementSaved = true,
             };
 
-            if (WindowManager.SetPlacement(hwnd, placement))
+            IReadOnlyList<DisplayInfo> displays = DisplayTopology.List();
+
+            foreach ((IntPtr windowHwnd, NativeMethods.WINDOWPLACEMENT placement, WindowState? windowState) in windows)
             {
-                _host.Log.Info($"崩溃恢复: 已还原窗口 (pid={app.Pid})");
+                NativeMethods.WINDOWPLACEMENT restored = WindowPlacementClamp.ToPrimaryIfOffscreen(
+                    placement, displays, windowState?.OriginalDisplayDevice ?? state.DisplayDevice);
+
+                if (WindowManager.SetPlacement(windowHwnd, restored))
+                {
+                    _host.Log.Info($"崩溃恢复: 已还原窗口 0x{windowHwnd.ToInt64():X} (pid={app.Pid})");
+                }
+
+                var window = new TrackedWindow
+                {
+                    Hwnd = windowHwnd,
+                    Title = windowState?.Title ?? WindowManager.GetTitle(windowHwnd),
+                    ClassName = windowState?.ClassName ?? string.Empty,
+                    IsDialog = windowState?.IsDialog ?? false,
+                    ClosePolicy = windowState?.ClosePolicy ?? tracked.ClosePolicy,
+                    PositionGuard = windowState?.PositionGuard ?? false,
+                };
+                window.CaptureOriginal(restored, state.DisplayDevice);
+                tracked.Windows.Add(window);
             }
 
             // 重新登记为“待认领”窗口：客户端可用 launch_or_place_app(hwnd=...) 接管。
             if (!_host.Apps.Any(existing => existing.Hwnd == hwnd && existing.Pid == app.Pid))
             {
-                _host.Apps.Add(new TrackedApp
-                {
-                    Pid = app.Pid,
-                    OwnerClientId = string.Empty,
-                    ExePath = app.ExePath,
-                    Hwnd = hwnd,
-                    Title = WindowManager.GetTitle(hwnd),
-                    StartedProcess = app.LaunchedByUs,
-                    Owned = false,
-                    CloseWindowOnRelease = false,
-                    DedicatedProcess = app.Dedicated,
-                    Detached = app.Detached,
-                    TempProfile = string.IsNullOrWhiteSpace(app.TempProfile) ? null : app.TempProfile,
-                    ClientKey = app.ClientKey,
-                    Recovered = true,
-                    Placement = placement,
-                    PlacementSaved = true,
-                });
+                _host.Apps.Add(tracked);
             }
         }
 
@@ -185,6 +293,41 @@ internal sealed class SessionStateKeeper
             _host.Store.Clear();
         }
     }
+
+    /// <summary>AppState 的 legacy placement。</summary>
+    private static NativeMethods.WINDOWPLACEMENT ToPlacement(AppState state) =>
+        new()
+        {
+            length = Marshal.SizeOf<NativeMethods.WINDOWPLACEMENT>(),
+            flags = 0,
+            showCmd = state.ShowCmd,
+            minPosition = new NativeMethods.POINT { X = state.MinX, Y = state.MinY },
+            maxPosition = new NativeMethods.POINT { X = state.MaxX, Y = state.MaxY },
+            normalPosition = new NativeMethods.RECT
+            {
+                Left = state.Left,
+                Top = state.Top,
+                Right = state.Right,
+                Bottom = state.Bottom,
+            },
+        };
+
+    private static NativeMethods.WINDOWPLACEMENT ToPlacement(WindowState state) =>
+        new()
+        {
+            length = Marshal.SizeOf<NativeMethods.WINDOWPLACEMENT>(),
+            flags = 0,
+            showCmd = state.ShowCmd,
+            minPosition = new NativeMethods.POINT { X = state.MinX, Y = state.MinY },
+            maxPosition = new NativeMethods.POINT { X = state.MaxX, Y = state.MaxY },
+            normalPosition = new NativeMethods.RECT
+            {
+                Left = state.Left,
+                Top = state.Top,
+                Right = state.Right,
+                Bottom = state.Bottom,
+            },
+        };
 
     /// <summary>上次会话 state.json 的保存时间距现在的毫秒数；无法解析时返回 null。</summary>
     public static long? StateAgeMs(string savedAt)

@@ -87,12 +87,16 @@ internal sealed class UiaHost : IDisposable
         UiaNameMatch nameMatch,
         string? controlType,
         string? automationId,
-        int maxResults) =>
+        int maxResults,
+        bool useCache = true) =>
         Invoke(service => service.FindElementsDetailed(
-            hwnd, name, nameMatch, controlType, automationId, maxResults));
+            hwnd, name, nameMatch, controlType, automationId, maxResults, useCache));
 
     public UiaElementHandle? FindByRuntimeId(IntPtr hwnd, string runtimeId) =>
         Invoke(service => service.FindByRuntimeId(hwnd, runtimeId));
+
+    public UiaElementHandle? GetRootHandle(IntPtr hwnd) =>
+        Invoke(service => service.GetRootHandle(hwnd));
 
     public UiaElementHandle? FindByFingerprint(FingerprintQuery query) =>
         Invoke(service => service.LocateOps.FindByFingerprint(query));

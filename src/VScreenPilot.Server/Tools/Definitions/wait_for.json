@@ -1,7 +1,7 @@
-{
+﻿{
   "name": "wait_for",
   "title": "Wait for condition",
-  "description": "Poll a condition on the server inside one call. type=element|color|window|process|pixel_diff|visual|text. Read-only: it never holds the write lock, so other observations keep working. process waits until a pid/name is running or gone (use it instead of polling from the host shell).",
+  "description": "Poll a condition on the server inside one call. type=element|ready|color|window|process|pixel_diff|visual|text. ready = visible + responsive + stable bounds + optional element exists. Read-only: it never holds the write lock, so other observations keep working. process waits until a pid/name is running or gone (use it instead of polling from the host shell).",
   "inputSchema": {
     "type": "object",
     "required": [
@@ -73,6 +73,29 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 255
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "ready"
+              },
+              "pid": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "control_type": {
+                "type": "string"
+              },
+              "automation_id": {
+                "type": "string"
               }
             }
           },
@@ -214,6 +237,45 @@
                 "type": "integer"
               }
             }
+          },
+          {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": { "const": "ui_idle" },
+              "pid": { "type": "integer" },
+              "hwnd": { "type": "integer" },
+              "quiet_ms": { "type": "integer", "minimum": 0, "maximum": 2000 },
+              "require_responsive": { "type": "boolean" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": { "const": "element_stable" },
+              "pid": { "type": "integer" },
+              "ref": { "type": "string" },
+              "name": { "type": "string" },
+              "control_type": { "type": "string" },
+              "automation_id": { "type": "string" },
+              "quiet_ms": { "type": "integer", "minimum": 0, "maximum": 2000 }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": { "const": "element_value" },
+              "pid": { "type": "integer" },
+              "ref": { "type": "string" },
+              "name": { "type": "string" },
+              "control_type": { "type": "string" },
+              "automation_id": { "type": "string" },
+              "equals": { "type": "string" },
+              "contains": { "type": "string" },
+              "regex": { "type": "string" }
+            }
           }
         ]
       }
@@ -268,3 +330,4 @@
     "writeTimeoutMs": 30000
   }
 }
+

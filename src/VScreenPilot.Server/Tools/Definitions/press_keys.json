@@ -1,19 +1,42 @@
 {
   "name": "press_keys",
   "title": "Press keys",
-  "description": "Send a key combination or a sequence inside one foreground lease. System shortcuts (Win\u002B*, Alt\u002BTab, Ctrl\u002BEsc and variants) are rejected unless allow_system_keys=true.",
+  "description": "Send one key combination or a sequence of combinations inside one foreground lease. keys accepts a string (\"Ctrl+End\") or an array of one combination ([\"Ctrl\",\"End\"]); sequence is a list of combinations ([\"Ctrl+A\",\"Ctrl+C\"]). System shortcuts (Win+*, Alt+Tab, Ctrl+Esc and variants) are rejected unless allow_system_keys=true.",
   "inputSchema": {
     "type": "object",
     "additionalProperties": false,
     "properties": {
       "keys": {
-        "type": "string"
+        "oneOf": [
+          { "type": "string" },
+          { "type": "array", "items": { "type": "string" } }
+        ],
+        "description": "One combination. An array is joined with '+', so [\"Ctrl\",\"End\"] means Ctrl+End, not two presses."
       },
       "sequence": {
         "type": "array",
         "items": {
-          "type": "string"
-        }
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" } }
+          ]
+        },
+        "description": "Multiple combinations sent in order; each item is one combination."
+      },
+      "hold_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000
+      },
+      "repeat": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "delay_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 5000
       },
       "keep_foreground": {
         "type": "boolean"

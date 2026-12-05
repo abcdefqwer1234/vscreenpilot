@@ -20,6 +20,12 @@ public sealed record VspOptions
 
     public bool AllowUnsafeScript { get; init; }
 
+    /// <summary>virtual | physical | auto；默认 virtual。</summary>
+    public string DisplayMode { get; init; } = "virtual";
+
+    /// <summary>auto 模式是否允许回退 physical；必须显式设置 VSP_ALLOW_PHYSICAL_FALLBACK=1。</summary>
+    public bool AllowPhysicalFallback { get; init; }
+
     public string[] AppAllowlist { get; init; } = [];
 
     public bool InputAutoFallback { get; init; }
@@ -53,6 +59,8 @@ public sealed record VspOptions
             DisplayOffset = ReadNullableInt("VSP_DISPLAY_OFFSET"),
             AllowScript = ReadTruthy("VSP_ALLOW_SCRIPT"),
             AllowUnsafeScript = ReadTruthyLoose("VSP_ALLOW_UNSAFE_SCRIPT"),
+            DisplayMode = ResolveDisplayMode(),
+            AllowPhysicalFallback = ReadTruthy("VSP_ALLOW_PHYSICAL_FALLBACK"),
             AppAllowlist = ReadList("VSP_APP_ALLOWLIST"),
             InputAutoFallback = ReadTruthy("VSP_INPUT_AUTOFALLBACK"),
             ArtifactRetentionDays = ReadInt("VSP_ARTIFACT_RETENTION_DAYS", 7, 0, int.MaxValue),
@@ -72,6 +80,19 @@ public sealed record VspOptions
     {
         string? raw = Environment.GetEnvironmentVariable("VSP_PROFILE");
         return string.IsNullOrWhiteSpace(raw) ? "default" : raw.Trim();
+    }
+
+    private static string ResolveDisplayMode()
+    {
+        string? raw = Environment.GetEnvironmentVariable("VSP_DISPLAY_MODE");
+
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "virtual";
+        }
+
+        string normalized = raw.Trim().ToLowerInvariant();
+        return normalized is "virtual" or "physical" or "auto" ? normalized : "virtual";
     }
 
     private static int ReadInt(string name, int fallback, int min, int max)

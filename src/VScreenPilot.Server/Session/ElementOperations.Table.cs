@@ -16,7 +16,6 @@ internal sealed partial class ElementOperations
     /// <summary>读取表格/网格为行对象；优先 GridPattern，回退 DataItem 树。</summary>
     public TableView ReadTable(TableQuery query)
     {
-        DisplayInfo display = _apps.EnsureDisplay();
         TrackedApp app = _apps.FindApp(query.Pid)
             ?? throw new ToolException(
                 "E_NO_TARGET",
@@ -24,8 +23,6 @@ internal sealed partial class ElementOperations
                     ? "没有已接管的应用窗口，请先 launch_or_place_app"
                     : $"pid={query.Pid} 不是本会话中存活的应用",
                 new JsonObject { ["pid"] = query.Pid });
-        _apps.RequireOnDisplay(display, app.Hwnd, "read_table");
-
         UiaElementInfo tableInfo;
         IntPtr tableHwnd;
         string? containerRef = !string.IsNullOrWhiteSpace(query.RootRef)
@@ -34,8 +31,8 @@ internal sealed partial class ElementOperations
 
         if (!string.IsNullOrWhiteSpace(containerRef))
         {
-            using UiaElementHandle container = _state.Resolver.Resolve(
-                containerRef, display, out ElementRefEntry entry, out _);
+            using UiaElementHandle container = _state.Resolver.ResolveRead(
+                containerRef, out ElementRefEntry entry, out _);
             tableHwnd = entry.Hwnd;
 
             if (IsTable(container.Info.ControlTypeName))

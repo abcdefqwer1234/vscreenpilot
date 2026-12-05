@@ -18,10 +18,13 @@ internal sealed class ActionTools
     {
         "get_environment", "list_windows", "get_processes",
         "snapshot", "capture_screen", "find_element", "get_ui_tree", "get_element_text",
-        "read_table", "invoke_element", "set_element_value", "read_screen_text",
+        "read_table", "read_property_grid", "read_element", "refresh_element",
+        "read_clipboard", "copy_text", "wait_for_clipboard_change",
+        "invoke_element", "set_element_value", "read_screen_text",
         "click", "click_ref", "click_text", "gesture",
         "type_text", "press_keys",
         "wait_for", "assert_region", "match_visual",
+        "select_element", "expand_element",
         "select_tab", "close_tab",
     };
 
@@ -30,6 +33,7 @@ internal sealed class ActionTools
         "click", "click_ref", "click_text", "gesture",
         "type_text", "press_keys",
         "invoke_element", "set_element_value",
+        "copy_text", "select_element", "expand_element",
         "select_tab", "close_tab",
     };
 
@@ -110,7 +114,8 @@ internal sealed class ActionTools
             bool continueOnError = step.TryGetProperty("continue_on_error", out JsonElement cont) &&
                                    cont.ValueKind is JsonValueKind.True or JsonValueKind.False &&
                                    cont.GetBoolean();
-            int stepTimeoutMs = OptionalInt(step, "timeout_ms", 15_000);
+            int stepTimeoutMs = OptionalInt(step, "timeout_ms",
+                string.Equals(action, "read_property_grid", StringComparison.Ordinal) ? 60_000 : 15_000);
 
             try
             {
@@ -160,6 +165,8 @@ internal sealed class ActionTools
 
         var results = new JsonArray();
         var forwardedContent = new JsonArray();
+        var variables = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
+        var collected = new JsonObject();
         int completed = 0;
         int? abortedAt = null;
         bool leaseAcquired = false;
@@ -190,14 +197,19 @@ internal sealed class ActionTools
             {
                 JsonElement step = steps[index];
                 string action = step.GetProperty("action").GetString()!;
-                var args = step.TryGetProperty("args", out JsonElement argsElement) &&
-                           argsElement.ValueKind == JsonValueKind.Object
+                var rawArgs = step.TryGetProperty("args", out JsonElement argsElement) &&
+                              argsElement.ValueKind == JsonValueKind.Object
                     ? JsonNode.Parse(argsElement.GetRawText())!.AsObject()
                     : new JsonObject();
+                string? collectName = step.TryGetProperty("collect", out JsonElement collectElement) &&
+                                      collectElement.ValueKind == JsonValueKind.String
+                    ? collectElement.GetString()
+                    : null;
                 bool continueOnError = step.TryGetProperty("continue_on_error", out JsonElement cont) &&
                                        cont.ValueKind is JsonValueKind.True or JsonValueKind.False &&
                                        cont.GetBoolean();
-                int stepTimeoutMs = OptionalInt(step, "timeout_ms", 15_000);
+                int stepTimeoutMs = OptionalInt(step, "timeout_ms",
+                    string.Equals(action, "read_property_grid", StringComparison.Ordinal) ? 60_000 : 15_000);
 
                 var stepWatch = Stopwatch.StartNew();
                 ToolResponse response;
@@ -220,10 +232,66 @@ internal sealed class ActionTools
 
                 try
                 {
-                    ValidateStep(index, action, args);
-                    ValidateRefs(index, action, args);
-                    JsonElement element = JsonSerializer.SerializeToElement(args);
-                    response = _handlers[action](element);
+                    List<JsonElement>? forEach = ResolveForEach(step, variables);
+                    int maxIterations = OptionalInt(step, "max_iterations", 200);
+
+                    if (forEach is { Count: > 0 })
+                    {
+                        if (forEach.Count > Math.Clamp(maxIterations, 1, 2000))
+                        {
+                            throw new ToolException(
+                                "E_INVALID_ARG",
+                                $"for_each 超过 max_iterations={maxIterations}",
+                                new JsonObject
+                                {
+                                    ["count"] = forEach.Count,
+                                    ["max_iterations"] = maxIterations,
+                                });
+                        }
+
+                        string itemAs = step.TryGetProperty("item_as", out JsonElement itemAsElement) &&
+                                        itemAsElement.ValueKind == JsonValueKind.String
+                            ? itemAsElement.GetString() ?? "item"
+                            : "item";
+                        var items = new JsonArray();
+
+                        foreach (JsonElement item in forEach)
+                        {
+                            variables[itemAs] = JsonNode.Parse(item.GetRawText());
+                            var itemArgs = ResolveVariables((JsonObject)rawArgs.DeepClone(), variables);
+                            ValidateStep(index, action, itemArgs);
+                            ValidateRefs(index, action, itemArgs);
+                            JsonElement itemElement = JsonSerializer.SerializeToElement(itemArgs);
+                            ToolResponse itemResponse = _handlers[action](itemElement);
+                            JsonObject itemResult = BuildItemResult(itemResponse);
+                            items.Add((JsonNode)itemResult.DeepClone());
+                            AppendCollected(collected, collectName, itemResult);
+                        }
+
+                        response = ToolResponse.Text(new JsonObject
+                        {
+                            ["ok"] = items.All(item => item!["ok"]!.GetValue<bool>()),
+                            ["count"] = items.Count,
+                            ["items"] = items,
+                        });
+                    }
+                    else if (forEach is { Count: 0 })
+                    {
+                        response = ToolResponse.Text(new JsonObject
+                        {
+                            ["ok"] = true,
+                            ["count"] = 0,
+                            ["items"] = new JsonArray(),
+                        });
+                    }
+                    else
+                    {
+                        var args = ResolveVariables((JsonObject)rawArgs.DeepClone(), variables);
+                        ValidateStep(index, action, args);
+                        ValidateRefs(index, action, args);
+                        JsonElement element = JsonSerializer.SerializeToElement(args);
+                        response = _handlers[action](element);
+                    }
                 }
                 catch (ToolException exception)
                 {
@@ -235,7 +303,8 @@ internal sealed class ActionTools
                 }
                 finally
                 {
-                    stepTimedOut = stepCts is { IsCancellationRequested: true } &&
+                    stepTimedOut = (stepCts is { IsCancellationRequested: true } ||
+                                    stepWatch.ElapsedMilliseconds > stepTimeoutMs) &&
                                    previousCts?.IsCancellationRequested != true;
 
                     if (_control is not null)
@@ -302,6 +371,21 @@ internal sealed class ActionTools
 
                 results.Add(result);
 
+                string? asName = step.TryGetProperty("as", out JsonElement asNameElement) &&
+                                 asNameElement.ValueKind == JsonValueKind.String
+                    ? asNameElement.GetString()
+                    : null;
+
+                if (!string.IsNullOrWhiteSpace(asName))
+                {
+                    variables[asName] = response.StructuredContent?.DeepClone();
+                }
+
+                if (!step.TryGetProperty("for_each", out _))
+                {
+                    AppendCollected(collected, collectName, response.StructuredContent);
+                }
+
                 if (!stepOk)
                 {
                     abortedAt = index;
@@ -324,14 +408,44 @@ internal sealed class ActionTools
         }
 
         bool allOk = results.All(item => item!["ok"]!.GetValue<bool>());
-        ToolResponse batch = ToolResponse.Text(new JsonObject
+        var batchPayload = new JsonObject
         {
             ["ok"] = allOk,
             ["completed"] = completed,
             ["aborted_at"] = abortedAt,
             ["elapsed_ms"] = Math.Round(watch.Elapsed.TotalMilliseconds, 1),
             ["steps"] = results,
-        });
+        };
+
+        if (collected.Count > 0)
+        {
+            batchPayload["collected"] = collected.DeepClone();
+        }
+
+        int maxOutputBytes = OptionalInt(arguments, "max_output_bytes", 0);
+
+        if (maxOutputBytes > 0)
+        {
+            string json = batchPayload.ToJsonString();
+            int bytes = System.Text.Encoding.UTF8.GetByteCount(json);
+
+            if (bytes > maxOutputBytes)
+            {
+                batchPayload = new JsonObject
+                {
+                    ["ok"] = allOk,
+                    ["completed"] = completed,
+                    ["aborted_at"] = abortedAt,
+                    ["elapsed_ms"] = Math.Round(watch.Elapsed.TotalMilliseconds, 1),
+                    ["output_truncated"] = true,
+                    ["output_bytes"] = bytes,
+                    ["max_output_bytes"] = maxOutputBytes,
+                    ["note"] = "批次输出超过 max_output_bytes；请缩小 max_rows/减少步骤，或分多次执行",
+                };
+            }
+        }
+
+        ToolResponse batch = ToolResponse.Text(batchPayload);
 
         foreach (JsonNode? block in forwardedContent)
         {
@@ -385,6 +499,184 @@ internal sealed class ActionTools
                 hint: "重新 snapshot/find_element 获取当前客户端的 ref，或把创建 ref 的步骤放在前面",
                 stage: "validate");
         }
+    }
+
+    private static List<JsonElement>? ResolveForEach(
+        JsonElement step, IReadOnlyDictionary<string, JsonNode?> variables)
+    {
+        if (!step.TryGetProperty("for_each", out JsonElement loop))
+        {
+            return null;
+        }
+
+        if (loop.ValueKind == JsonValueKind.Array)
+        {
+            return loop.EnumerateArray().ToList();
+        }
+
+        if (loop.ValueKind != JsonValueKind.String)
+        {
+            throw new ToolException(
+                "E_INVALID_ARG",
+                "for_each 必须是数组或 ${变量} 字符串",
+                new JsonObject { ["field"] = "for_each" });
+        }
+
+        string text = loop.GetString() ?? string.Empty;
+        System.Text.RegularExpressions.Match match = VariablePattern.Match(text);
+
+        if (!match.Success || match.Length != text.Length)
+        {
+            throw new ToolException(
+                "E_INVALID_ARG",
+                "for_each 字符串必须是完整的 ${变量} 表达式",
+                new JsonObject { ["field"] = "for_each", ["value"] = text });
+        }
+
+        JsonNode? node = LookupVariable(match.Groups[1].Value.Trim(), variables);
+
+        if (node is not JsonArray array)
+        {
+            throw new ToolException(
+                "E_INVALID_ARG",
+                $"for_each 变量不是数组: {match.Groups[1].Value.Trim()}",
+                new JsonObject { ["field"] = "for_each" });
+        }
+
+        return array.Select(item => JsonSerializer.SerializeToElement(item)).ToList();
+    }
+
+    private static JsonObject BuildItemResult(ToolResponse response) =>
+        new()
+        {
+            ["ok"] = !response.IsError,
+            [response.IsError ? "error" : "result"] = response.StructuredContent?.DeepClone(),
+        };
+
+    private static void AppendCollected(JsonObject collected, string? name, JsonNode? value)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return;
+        }
+
+        if (collected[name] is not JsonArray bucket)
+        {
+            bucket = new JsonArray();
+            collected[name] = bucket;
+        }
+
+        bucket.Add(value?.DeepClone());
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex VariablePattern = new(
+        @"\$\{([^}]+)\}", System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(100));
+
+    private static JsonObject ResolveVariables(
+        JsonObject args, IReadOnlyDictionary<string, JsonNode?> variables)
+    {
+        JsonNode? resolved = ResolveNode(args, variables);
+        return resolved as JsonObject ?? args;
+    }
+
+    private static JsonNode? ResolveNode(
+        JsonNode? node, IReadOnlyDictionary<string, JsonNode?> variables)
+    {
+        switch (node)
+        {
+            case JsonObject obj:
+            {
+                var result = new JsonObject();
+
+                foreach ((string key, JsonNode? value) in obj.ToArray())
+                {
+                    result[key] = ResolveNode(value?.DeepClone(), variables)?.DeepClone();
+                }
+
+                return result;
+            }
+            case JsonArray array:
+            {
+                var result = new JsonArray();
+
+                foreach (JsonNode? item in array)
+                {
+                    result.Add(ResolveNode(item?.DeepClone(), variables)?.DeepClone());
+                }
+
+                return result;
+            }
+            case JsonValue value when value.TryGetValue(out string? text) && text is not null:
+            {
+                System.Text.RegularExpressions.Match exact = VariablePattern.Match(text);
+
+                if (exact.Success && exact.Length == text.Length)
+                {
+                    string path = exact.Groups[1].Value.Trim();
+                    JsonNode? found = LookupVariable(path, variables);
+
+                    if (found is null)
+                    {
+                        throw new ToolException(
+                            "E_INVALID_ARG",
+                            $"run_actions 变量未定义: {path}",
+                            new JsonObject { ["variable"] = path },
+                            retryable: false,
+                            hint: "先用 as/collect 产出变量，再在后续步骤的 args 中引用",
+                            stage: "validate");
+                    }
+
+                    return found.DeepClone();
+                }
+
+                if (!VariablePattern.IsMatch(text))
+                {
+                    return value;
+                }
+
+                string replaced = VariablePattern.Replace(text, match =>
+                {
+                    JsonNode? found = LookupVariable(match.Groups[1].Value.Trim(), variables);
+                    return found is JsonValue scalar && scalar.TryGetValue(out string? scalarText)
+                        ? scalarText
+                        : found?.ToJsonString() ?? match.Value;
+                });
+
+                return JsonValue.Create(replaced);
+            }
+            default:
+                return node;
+        }
+    }
+
+    private static JsonNode? LookupVariable(
+        string path, IReadOnlyDictionary<string, JsonNode?> variables)
+    {
+        string[] parts = path.Split('.', StringSplitOptions.RemoveEmptyEntries);
+
+        if (parts.Length == 0 || !variables.TryGetValue(parts[0], out JsonNode? current))
+        {
+            return null;
+        }
+
+        foreach (string part in parts.Skip(1))
+        {
+            current = current switch
+            {
+                JsonObject obj when obj.TryGetPropertyValue(part, out JsonNode? child) => child,
+                JsonArray array when int.TryParse(part, out int index) &&
+                                     index >= 0 && index < array.Count => array[index],
+                _ => null,
+            };
+
+            if (current is null)
+            {
+                return null;
+            }
+        }
+
+        return current;
     }
 
     private static JsonArray ToJsonArray(IEnumerable<string> values)

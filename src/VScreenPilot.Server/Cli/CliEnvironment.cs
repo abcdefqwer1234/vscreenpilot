@@ -4,6 +4,7 @@ using VScreenPilot.Infrastructure;
 using VScreenPilot.Server.Infrastructure;
 using VScreenPilot.Interop;
 using VScreenPilot.Diagnostics;
+using VScreenPilot.Platform.Logging;
 using VScreenPilot.Session;
 
 namespace VScreenPilot.Cli;
@@ -41,27 +42,40 @@ internal static class CliEnvironment
         }
 
         result["driver"] = BuildDriver();
-        result["virtual_display"] = BuildVirtualDisplay(profile, state);
+        DisplayInfo? parsec = FindParsecDisplay(state.Load()?.DisplayDevice, profile);
+        result["virtual_display"] = BuildVirtualDisplay(parsec);
+        result["virtual_screen"] = BuildVirtualScreen(parsec);
         result["primary"] = BuildPrimary();
-        result["virtual_screen"] = BuildVirtualScreen();
+        result["work_area"] = BuildWorkArea();
+        result["desktop_bounds"] = BuildDesktopBounds();
+        result["display_mode"] = (Environment.GetEnvironmentVariable("VSP_DISPLAY_MODE") ?? "virtual")
+            .Trim().ToLowerInvariant();
 
         return result;
     }
 
     private static JsonObject BuildDriver()
     {
-        string driverStatus;
+        VddStatusDetail detail;
 
         try
         {
-            driverStatus = VddDevice.QueryStatus().ToString();
+            detail = VddDevice.QueryStatusDetail();
         }
         catch (Exception exception)
         {
-            driverStatus = $"Error: {exception.Message}";
+            detail = new VddStatusDetail(
+                VddDeviceStatus.NotInstalled, 0, DevicePresent: false, InterfacePresent: false);
+            LogSink.Debug($"QueryStatusDetail 失败: {exception.Message}");
         }
 
-        var driver = new JsonObject { ["status"] = driverStatus };
+        var driver = new JsonObject
+        {
+            ["status"] = detail.Status.ToString(),
+            ["device_present"] = detail.DevicePresent,
+            ["interface_present"] = detail.InterfacePresent,
+            ["pnp_problem_code"] = detail.ProblemCode == 0 ? null : detail.ProblemCode,
+        };
 
         try
         {
@@ -79,22 +93,21 @@ internal static class CliEnvironment
             {
                 driver["open"] = false;
                 driver["open_error"] = openError;
+                driver["open_error_kind"] = detail.InterfacePresent ? "win32" : "interface_absent";
             }
         }
         catch (Exception exception)
         {
             driver["open"] = false;
             driver["open_error"] = exception.Message;
+            driver["open_error_kind"] = "hresult";
         }
 
         return driver;
     }
 
-    private static JsonObject BuildVirtualDisplay(string profile, StateStore state)
+    private static JsonObject BuildVirtualDisplay(DisplayInfo? parsec)
     {
-        string? ownDevice = state.Load()?.DisplayDevice;
-        DisplayInfo? parsec = FindParsecDisplay(ownDevice, profile);
-
         if (parsec is null)
         {
             return new JsonObject { ["enabled"] = false };
@@ -144,7 +157,36 @@ internal static class CliEnvironment
         };
     }
 
-    private static JsonObject BuildVirtualScreen()
+    private static JsonObject BuildVirtualScreen(DisplayInfo? parsec)
+    {
+        // virtual_screen 只表示当前虚拟屏；没有虚拟屏时不要回落到主屏。
+        return parsec is null
+            ? new JsonObject { ["monitors"] = 0 }
+            : new JsonObject
+            {
+                ["x"] = parsec.X,
+                ["y"] = parsec.Y,
+                ["width"] = parsec.Width,
+                ["height"] = parsec.Height,
+                ["monitors"] = 1,
+            };
+    }
+
+    private static JsonObject BuildWorkArea()
+    {
+        DisplayTopology.WorkAreaInfo area = DisplayTopology.PrimaryWorkArea();
+        return new JsonObject
+        {
+            ["x"] = area.X,
+            ["y"] = area.Y,
+            ["width"] = area.Width,
+            ["height"] = area.Height,
+            ["dpi"] = area.Dpi,
+            ["device"] = area.Device,
+        };
+    }
+
+    private static JsonObject BuildDesktopBounds()
     {
         (int x, int y, int width, int height) = DisplayTopology.VirtualScreenBounds();
 

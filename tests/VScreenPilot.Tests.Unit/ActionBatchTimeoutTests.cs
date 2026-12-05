@@ -17,7 +17,7 @@ public sealed class ActionBatchTimeoutTests
         {
             ["wait_for"] = _ =>
             {
-                Thread.Sleep(200);
+                Thread.Sleep(500);
                 control.CurrentCancellationSource?.Token.ThrowIfCancellationRequested();
                 return ToolResponse.Text(new System.Text.Json.Nodes.JsonObject());
             },
@@ -46,5 +46,6 @@ public sealed class ActionBatchTimeoutTests
         public CancellationTokenSource? CurrentCancellationSource => _cts;
         public void PauseFocusGuard(int leaseMs = 0) { }
         public void ExtendLease(string clientId, int durationMs) { }
+        public void TouchOwner(string clientId) { }
     }
 }

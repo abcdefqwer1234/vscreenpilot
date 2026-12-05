@@ -20,7 +20,8 @@ internal sealed record SnapshotLimits(
 
 /// <summary>快照的输出选项。</summary>
 internal sealed record SnapshotOptions(
-    int? Pid, double Scale, bool IncludeScreenshot, bool Annotate);
+    int? Pid, double Scale, bool IncludeScreenshot, bool Annotate,
+    bool SemanticOnly = false, string RootStrategy = "auto", int? TimeBudgetMs = null);
 
 /// <summary>snapshot 请求。</summary>
 internal sealed record UiSnapshotRequest(SnapshotLimits Limits, SnapshotOptions Options);
@@ -118,8 +119,32 @@ internal sealed class SnapshotBuilder : IDisposable
         bool includeScreenshot = request.Options.IncludeScreenshot;
         double scale = request.Options.Scale;
         bool annotate = request.Options.Annotate;
+        bool semanticOnly = request.Options.SemanticOnly && !includeScreenshot;
+        DisplayInfo display;
 
-        DisplayInfo display = _apps.EnsureDisplay();
+        if (semanticOnly)
+        {
+            IReadOnlyList<DisplayInfo> displays = DisplayTopology.List();
+            DisplayInfo? primary = null;
+
+            foreach (DisplayInfo candidate in displays)
+            {
+                if (candidate.Primary)
+                {
+                    primary = candidate;
+                    break;
+                }
+            }
+
+            display = primary
+                ?? (displays.Count > 0
+                    ? displays[0]
+                    : new DisplayInfo(string.Empty, string.Empty, string.Empty, false, true, 0, 0, 1920, 1080, 60, 96));
+        }
+        else
+        {
+            display = _apps.EnsureDisplay();
+        }
         _apps.PruneApps();
         TrackedApp app = _apps.FindApp(pid)
             ?? throw new ToolException(
@@ -129,15 +154,46 @@ internal sealed class SnapshotBuilder : IDisposable
                     : $"pid={pid} 不是本会话中存活的应用",
                 new JsonObject { ["pid"] = pid });
 
-        IntPtr hwnd = WindowManager.GetActivePopup(app.Hwnd);
-        _apps.RequireOnDisplay(display, hwnd, "snapshot");
+        (IntPtr hwnd, string rootReason) = RootSelector.Select(app, request.Options.RootStrategy);
+
+        if (!semanticOnly)
+        {
+            _apps.RequireOnDisplay(display, hwnd, "snapshot");
+        }
 
         int depth = Math.Clamp(maxDepth, 1, 10);
         int nodes = Math.Clamp(maxNodes, 1, Math.Min(1024, _state.RefCapacity()));
         long started = Environment.TickCount64;
+        bool blockedByUipi = TargetAccessPolicy.IsHigherIntegrity(app.Pid);
 
-        UiaTreeResult result = Sections.BuildTree(
-            hwnd, depth, nodes, interactiveOnly, out bool emptyRetried, out bool effectiveInteractiveOnly);
+        UiaTreeResult result;
+        bool emptyRetried;
+        bool effectiveInteractiveOnly;
+
+        if (blockedByUipi)
+        {
+            // UIPI 下子控件不可读；不要做“空树重试”浪费 200ms。截图仍继续。
+            emptyRetried = false;
+            effectiveInteractiveOnly = interactiveOnly;
+            result = _state.Uia.BuildTree(
+                new UiTreeRequest(
+                    hwnd, string.Empty, depth, false, nodes,
+                    TimeBudgetMs: Math.Clamp(request.Options.TimeBudgetMs ?? 3000, 100, 60_000)),
+                _capture.CancellationProbe());
+        }
+        else
+        {
+            result = Sections.BuildTree(
+                hwnd, depth, nodes, interactiveOnly,
+                Math.Clamp(request.Options.TimeBudgetMs ?? 3000, 100, 60_000),
+                out emptyRetried, out effectiveInteractiveOnly);
+        }
+
+        if (blockedByUipi && result.Root is null)
+        {
+            // UIPI 下 provider 可能连根都拒绝；仍然返回 root-only 树 + 截图。
+            result = BuildBlockedRoot(hwnd, app);
+        }
 
         Sections.RequireRoot(result);
 
@@ -157,7 +213,7 @@ internal sealed class SnapshotBuilder : IDisposable
 
         var context = new SnapshotBuildContext(
             display, app, hwnd, depth, nodes, result, snapshotId, rootRef, tree, text,
-            started, effectiveInteractiveOnly, emptyRetried);
+            started, effectiveInteractiveOnly, emptyRetried, rootReason, semanticOnly, blockedByUipi);
         JsonObject data = CreateSnapshotData(context, ref redactions);
 
         Sections.BuildDialogs(app, hwnd, data, ref redactions);
@@ -169,6 +225,35 @@ internal sealed class SnapshotBuilder : IDisposable
         ApplyRedactions(data, ref redactions);
 
         return new SnapshotResult(ConvertOps.ToView(data), png, previewPng, previewMeta);
+    }
+
+    private static UiaTreeResult BuildBlockedRoot(IntPtr hwnd, TrackedApp app)
+    {
+        WindowInfo? info = WindowManager.FromHandle(hwnd);
+        int left = info?.Rect.Left ?? 0;
+        int top = info?.Rect.Top ?? 0;
+        int right = info?.Rect.Right ?? 0;
+        int bottom = info?.Rect.Bottom ?? 0;
+
+        var root = new UiaTreeNode
+        {
+            Info = new UiaElementInfo(
+                string.Empty,
+                info?.Title ?? app.Title,
+                string.Empty,
+                500,
+                "Window",
+                left,
+                top,
+                right,
+                bottom,
+                Enabled: true,
+                Offscreen: false,
+                app.Pid,
+                info?.ClassName ?? string.Empty),
+        };
+
+        return new UiaTreeResult(root, 1, 0, 0, false, "uipi_blocked", 0, 0);
     }
 
     private sealed record SnapshotBuildContext(
@@ -184,7 +269,10 @@ internal sealed class SnapshotBuilder : IDisposable
         string Text,
         long Started,
         bool EffectiveInteractiveOnly,
-        bool EmptyRetried);
+        bool EmptyRetried,
+        string RootReason,
+        bool SemanticOnly,
+        bool BlockedByUipi);
 
     private JsonObject CreateSnapshotData(SnapshotBuildContext context, ref int redactions)
     {
@@ -202,6 +290,9 @@ internal sealed class SnapshotBuilder : IDisposable
             ["max_depth"] = context.Depth,
             ["max_nodes_effective"] = context.Nodes,
             ["ref_capacity"] = _state.RefCapacity(),
+            ["root_reason"] = context.RootReason,
+            ["semantic_only"] = context.SemanticOnly,
+            ["on_display"] = !context.SemanticOnly,
             ["elapsed_ms"] = Math.Round((double)(Environment.TickCount64 - context.Started), 1),
             ["window"] = new JsonObject
             {
@@ -221,6 +312,12 @@ internal sealed class SnapshotBuilder : IDisposable
         if (context.EmptyRetried)
         {
             data["empty_retry"] = true;
+        }
+
+        if (context.BlockedByUipi)
+        {
+            data["blocked_reason"] = "uipi";
+            data["nodes"] = 0;
         }
 
         if (context.Result.Nodes <= 1)

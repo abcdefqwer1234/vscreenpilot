@@ -1,14 +1,14 @@
 {
   "name": "get_environment",
   "title": "Environment",
-  "description": "Read virtual display, display topology, foreground window and session state. foreground always reports hwnd/pid/process/elevated; titles are only included for tracked windows. ensure=true mounts/heals the virtual display first.",
+  "description": "Read display topology, work area, foreground window and session state. This tool is read-only and never mounts/heals the display; call ensure_display for that. virtual_screen is the current virtual display rect (not the desktop union); desktop_bounds is the whole desktop and is diagnostic only; work_area is the boundary used by automation. foreground always reports hwnd/pid/process/elevated; titles are only included for tracked windows.",
   "inputSchema": {
     "type": "object",
     "additionalProperties": false,
     "properties": {
       "ensure": {
         "type": "boolean",
-        "description": "Mount or heal the virtual display before reading state."
+        "description": "Deprecated and ignored; get_environment is read-only. Use ensure_display."
       }
     }
   },
@@ -74,11 +74,48 @@
           "null"
         ],
         "additionalProperties": true
+      },
+      "apps": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "object",
+          "properties": {
+            "pid": { "type": "integer" },
+            "hwnd": { "type": "integer" },
+            "title": { "type": ["string", "null"] },
+            "on_display": { "type": "boolean" },
+            "ownership": { "type": "string" },
+            "close_policy": { "type": "string" },
+            "owner_alive": { "type": "boolean" },
+            "windows": {
+              "type": ["array", "null"],
+              "items": {
+                "type": "object",
+                "properties": {
+                  "hwnd": { "type": "integer" },
+                  "title": { "type": ["string", "null"] },
+                  "class": { "type": ["string", "null"] },
+                  "is_dialog": { "type": "boolean" },
+                  "original_bounds": { "type": ["object", "null"] },
+                  "current_bounds": { "type": ["object", "null"] },
+                  "position_guard": { "type": "boolean" },
+                  "on_display": { "type": "boolean" },
+                  "alive": { "type": "boolean" }
+                },
+                "additionalProperties": true
+              }
+            }
+          },
+          "additionalProperties": true
+        }
       }
     },
     "additionalProperties": true
   },
-  "readOnly": false,
+  "readOnly": true,
   "destructive": false,
   "timeoutMs": 20000,
   "policy": {

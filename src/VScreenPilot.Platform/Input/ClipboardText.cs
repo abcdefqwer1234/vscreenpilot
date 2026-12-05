@@ -7,6 +7,8 @@ namespace VScreenPilot.Input;
 /// 剪贴板读写。必须运行在 STA 线程上；用单独的工作线程串行化，
 /// 避免与 UI 线程/其他工具的剪贴板操作互相踩。
 /// </summary>
+internal sealed record ClipboardSnapshot(string? Text, bool HasNonText, long Sequence);
+
 internal static class ClipboardText
 {
     private const uint CfUnicodeText = 13;
@@ -57,27 +59,79 @@ internal static class ClipboardText
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GlobalUnlock(IntPtr hMem);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr GlobalFree(IntPtr hMem);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetClipboardSequenceNumber();
+
+    public static long GetSequence() => GetClipboardSequenceNumber();
+
+    public static (string? Text, long Sequence) ReadWithSequence()
+    {
+        ClipboardSnapshot snapshot = Capture();
+        return (snapshot.Text, snapshot.Sequence);
+    }
+
+    /// <summary>等待剪贴板 sequence 变化；超时返回 false，不抛异常。</summary>
+    public static bool WaitForChange(long previousSequence, int timeoutMs)
+    {
+        int limit = Math.Clamp(timeoutMs, 50, 30_000);
+        long started = Environment.TickCount64;
+
+        while (Environment.TickCount64 - started < limit)
+        {
+            if (GetSequence() != previousSequence)
+            {
+                return true;
+            }
+
+            Thread.Sleep(20);
+        }
+
+        return GetSequence() != previousSequence;
+    }
 
     public static string? GetText() => Shared.Value.Invoke(ReadCore);
 
     public static void SetText(string text) =>
         Shared.Value.Invoke(() => { WriteCore(text); return true; });
 
-    /// <summary>保存当前文本；非文本内容无法还原，调用方应只在必要时走剪贴板通道。</summary>
-    public static string? Capture() => GetText();
+    /// <summary>在同一剪贴板打开周期内保存文本、非文本格式和 sequence。</summary>
+    public static ClipboardSnapshot Capture() => Shared.Value.Invoke(CaptureCore);
 
-    public static void Restore(string? previous)
+    private static ClipboardSnapshot CaptureCore()
     {
-        if (previous is null)
+        long sequence = GetSequence();
+
+        if (!TryOpen())
         {
-            // 原来没有文本：清空，而不是留下一个空字符串条目。
+            // 打不开就无法保证还原，按“不安全”处理。
+            return new ClipboardSnapshot(null, true, sequence);
+        }
+
+        try
+        {
+            string? text = ReadTextLocked();
+            bool hasNonText = HasNonTextLocked();
+            return new ClipboardSnapshot(text, hasNonText, GetSequence());
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+    }
+
+    public static void Restore(ClipboardSnapshot? previous)
+    {
+        if (previous is null || previous.Text is null)
+        {
+            // 原来没有文本（或只有非文本）：只能清空，非文本无法还原。
             Clear();
             return;
         }
 
-        SetText(previous);
+        SetText(previous.Text);
     }
 
     public static void Clear() =>
@@ -103,6 +157,26 @@ internal static class ClipboardText
     /// 这些格式无法在 WriteCore 之后还原，长文本输入必须绕开剪贴板通道（S7）。
     /// </summary>
     public static bool HasNonTextFormats() => Shared.Value.Invoke(HasNonTextCore);
+
+    private static bool HasNonTextLocked()
+    {
+        uint format = 0;
+
+        while ((format = EnumClipboardFormats(format)) != 0)
+        {
+            if (IsTextFormat(format))
+            {
+                continue;
+            }
+
+            if (IsBinaryFormat(format) || HasNonTextName(format))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool HasNonTextCore()
     {
@@ -170,32 +244,37 @@ internal static class ClipboardText
 
         try
         {
-            IntPtr handle = GetClipboardData(CfUnicodeText);
-
-            if (handle == IntPtr.Zero)
-            {
-                return null;
-            }
-
-            IntPtr pointer = GlobalLock(handle);
-
-            if (pointer == IntPtr.Zero)
-            {
-                return null;
-            }
-
-            try
-            {
-                return Marshal.PtrToStringUni(pointer);
-            }
-            finally
-            {
-                GlobalUnlock(handle);
-            }
+            return ReadTextLocked();
         }
         finally
         {
             CloseClipboard();
+        }
+    }
+
+    private static string? ReadTextLocked()
+    {
+        IntPtr handle = GetClipboardData(CfUnicodeText);
+
+        if (handle == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        IntPtr pointer = GlobalLock(handle);
+
+        if (pointer == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        try
+        {
+            return Marshal.PtrToStringUni(pointer);
+        }
+        finally
+        {
+            GlobalUnlock(handle);
         }
     }
 

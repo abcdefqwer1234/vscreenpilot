@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Interop.UIAutomationClient;
 using VScreenPilot.Interop;
 using VScreenPilot.Uia;
 using VScreenPilot.Platform.Logging;
@@ -17,13 +18,65 @@ internal static class MsaaComOps
     internal static extern int AccessibleChildren(
         IAccessible container, int start, int count, [Out] object[] children, out int obtained);
 
+    [DllImport("oleacc.dll")]
+    internal static extern int AccessibleObjectFromPoint(
+        tagPOINT ptScreen,
+        [MarshalAs(UnmanagedType.Interface)] out object? accessible,
+        [In, Out, MarshalAs(UnmanagedType.Struct)] ref object child);
+
+    /// <summary>从屏幕点取 MSAA 节点；属性网格值单元格通常只有 accValue。</summary>
+    internal static (IAccessible Source, object Child)? OpenAtPoint(int x, int y)
+    {
+        object child = 0;
+
+        try
+        {
+            int hr = AccessibleObjectFromPoint(
+                new tagPOINT { x = x, y = y }, out object? accessible, ref child);
+
+            if (hr != 0 || accessible is not IAccessible source)
+            {
+                return null;
+            }
+
+            return (source, child);
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+    }
+
+    internal const long SelfLagTakeFocus = 0x1;
+    internal const long SelfLagTakeSelection = 0x2;
+
+    internal static bool Select(IAccessible source, object child, long flags)
+    {
+        try
+        {
+            source.accSelect(flags, child);
+            return true;
+        }
+        catch (Exception exception) when (
+            exception is COMException or InvalidCastException or MissingMethodException)
+        {
+            return false;
+        }
+    }
+
+    internal static string? ReadDescription(IAccessible source, object child) =>
+        Safe(() => source.GetDescription(child));
+
+    internal static string? ReadHelp(IAccessible source, object child) =>
+        Safe(() => source.GetHelp(child));
+
 
     internal sealed record Node(IAccessible Parent, object Child, bool Self, int ChildId, int Ordinal);
 
 
-    internal static List<Node> Traverse(IAccessible root, int limit, out bool truncated)
+    internal static List<Node> Traverse(IAccessible root, int limit, out bool truncated, int maxDepth = MsaaService.DefaultMaxDepth)
     {
-        var walker = new MsaaWalker(limit);
+        var walker = new MsaaWalker(limit, maxDepth);
         walker.Walk(root, 0);
         truncated = walker.Truncated;
         return walker.Nodes.ToList();

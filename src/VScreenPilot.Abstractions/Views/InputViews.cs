@@ -32,7 +32,25 @@ public sealed record HitElementView(
     [property: JsonPropertyName("enabled")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     bool? Enabled,
-    [property: JsonPropertyName("destructive")] bool Destructive);
+    [property: JsonPropertyName("destructive")] bool Destructive,
+    [property: JsonPropertyName("runtime_id")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? RuntimeId = null);
+
+/// <summary>`click_ref` 的一次命中尝试；at/method 让调用方看到实际点击了哪里。</summary>
+public sealed record ClickAttemptView(
+    [property: JsonPropertyName("x")] int X,
+    [property: JsonPropertyName("y")] int Y,
+    [property: JsonPropertyName("at")] string At,
+    [property: JsonPropertyName("method")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Method,
+    [property: JsonPropertyName("hit_element")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    HitElementView? HitElement,
+    [property: JsonPropertyName("hit_match")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? HitMatch);
 
 /// <summary>`select_tab` / `close_tab` 的输出视图。</summary>
 public sealed record TabActionView(
@@ -174,7 +192,16 @@ public sealed record ClickView(
     bool? Aborted = null,
     [property: JsonPropertyName("opened_dialog")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    OpenedDialogView? OpenedDialog = null);
+    OpenedDialogView? OpenedDialog = null,
+    [property: JsonPropertyName("hit_match")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? HitMatch = null,
+    [property: JsonPropertyName("bounds_source")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? BoundsSource = null,
+    [property: JsonPropertyName("dpi_scale")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    double? DpiScale = null);
 
 /// <summary>点击前后焦点元素；用于区分“没点中”和“命中但无视觉变化”。</summary>
 public sealed record FocusElementView(
@@ -258,4 +285,13 @@ public sealed record ClickRefView(
     HitElementView? HitElement = null,
     [property: JsonPropertyName("suspect_noop")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    bool? SuspectNoop = null);
+    bool? SuspectNoop = null,
+    [property: JsonPropertyName("attempts")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<ClickAttemptView>? Attempts = null,
+    [property: JsonPropertyName("hit_match")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? HitMatch = null,
+    [property: JsonPropertyName("hit_source")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? HitSource = null);

@@ -1,0 +1,37 @@
+{
+  "name": "wait_for_clipboard_change",
+  "title": "Wait for clipboard change",
+  "description": "Wait until the clipboard sequence changes from previous_sequence (or from now when omitted). Returns the current text and sequence even when the wait times out.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "previous_sequence": { "type": "integer" },
+      "timeout_ms": { "type": "integer", "minimum": 50, "maximum": 30000 }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "text": { "type": ["string", "null"] },
+      "sequence": { "type": ["integer", "null"] },
+      "length": { "type": ["integer", "null"] },
+      "has_non_text": { "type": ["boolean", "null"] },
+      "changed": { "type": ["boolean", "null"] },
+      "code": { "type": ["string", "null"] },
+      "message": { "type": ["string", "null"] }
+    },
+    "additionalProperties": true
+  },
+  "readOnly": true,
+  "destructive": false,
+  "timeoutMs": 35000,
+  "policy": {
+    "mutates": false,
+    "lease": "None",
+    "sessionRead": true,
+    "sessionWrite": false,
+    "bypassWriteLock": false,
+    "writeTimeoutMs": 30000
+  }
+}

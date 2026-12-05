@@ -57,5 +57,11 @@ internal sealed class SessionFacade : ISessionFacade, IControlService
 
     public DisplayInfo? VirtualDisplay => _session.VirtualDisplay;
 
+    public string DisplayState => _session.DisplayState;
+
+    public string DisplayMode => _session.DisplayModeName;
+
+    public bool DisplayReady => _session.DisplayReady;
+
     public void Dispose() => _session.Dispose();
 }

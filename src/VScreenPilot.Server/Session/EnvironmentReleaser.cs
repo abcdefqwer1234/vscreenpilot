@@ -41,6 +41,14 @@ internal sealed record ReleaseStateContext(
     Action SaveState,
     Action ClearStateStore);
 
+/// <summary>release 的触发来源；close_policy 按来源区分。</summary>
+internal enum ReleaseTrigger
+{
+    Release,
+    Disconnect,
+    DaemonExit,
+}
+
 /// <summary>release_environment：按策略关闭/归位应用，释放 ref、帧、输入与虚拟屏。</summary>
 internal sealed class EnvironmentReleaser
 {
@@ -70,12 +78,26 @@ internal sealed class EnvironmentReleaser
 
     public ReleaseReport Release(
         bool keepDisplay, string onDirty = "abort", bool allowDataLoss = false,
-        bool forceRemoveDisplay = false, bool forceAllClients = false)
+        bool forceRemoveDisplay = false, bool forceAllClients = false,
+        ReleaseTrigger trigger = ReleaseTrigger.Release, string? closePolicyOverride = null)
     {
         lock (_session.Gate)
         {
             var state = new ReleaseState();
             onDirty = ValidateOnDirty(onDirty, allowDataLoss);
+
+            if (!string.IsNullOrWhiteSpace(closePolicyOverride))
+            {
+                closePolicyOverride = closePolicyOverride.Trim().ToLowerInvariant();
+
+                if (closePolicyOverride is not (
+                    "never" or "on_release" or "on_disconnect" or "on_daemon_exit"))
+                {
+                    throw new ToolException(
+                        "E_INVALID_ARG",
+                        $"close_policy 只能是 never/on_release/on_disconnect/on_daemon_exit（收到 {closePolicyOverride}）");
+                }
+            }
 
             // 校验通过后再推进代际：一次被拒绝的 release 不应让在途结果作废。
             _session.IncrementEpoch();
@@ -87,7 +109,7 @@ internal sealed class EnvironmentReleaser
 
             try
             {
-                ReleaseApps(state, onDirty, forceAllClients);
+                ReleaseApps(state, onDirty, forceAllClients, trigger, closePolicyOverride);
             }
             finally
             {
@@ -145,7 +167,9 @@ internal sealed class EnvironmentReleaser
         return keepDisplayEffective;
     }
 
-    private void ReleaseApps(ReleaseState state, string onDirty, bool forceAllClients)
+    private void ReleaseApps(
+        ReleaseState state, string onDirty, bool forceAllClients,
+        ReleaseTrigger trigger, string? closePolicyOverride)
     {
         IEnumerable<TrackedApp> releaseApps = forceAllClients
             ? _apps.Apps.Snapshot()
@@ -172,7 +196,7 @@ internal sealed class EnvironmentReleaser
 
             try
             {
-                CloseOrRestoreApp(state, app, onDirty);
+                CloseOrRestoreApp(state, app, onDirty, trigger, closePolicyOverride);
             }
             catch (ArgumentException)
             {
@@ -195,14 +219,16 @@ internal sealed class EnvironmentReleaser
     internal static bool ReleaseBudgetExceeded(long elapsedMs, int processed, int total) =>
         processed < total && elapsedMs >= ReleaseBudgetMs;
 
-    private void CloseOrRestoreApp(ReleaseState state, TrackedApp app, string onDirty)
+    private void CloseOrRestoreApp(
+        ReleaseState state, TrackedApp app, string onDirty,
+        ReleaseTrigger trigger, string? closePolicyOverride)
     {
+        ClearPositionGuard(app);
         // detached 明确不随会话释放：只归位，不关闭、不强杀。
         if (app.Detached)
         {
-            if (app.PlacementSaved && app.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(app.Hwnd))
+            if (RestoreAppPlacements(app))
             {
-                WindowManager.SetPlacement(app.Hwnd, app.Placement);
                 state.Restored.Add(app.Pid);
             }
 
@@ -210,29 +236,57 @@ internal sealed class EnvironmentReleaser
             return;
         }
 
-        bool windowAlive = app.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(app.Hwnd);
+        bool windowAlive = TrackedAppTracker.HasLiveWindow(app);
 
         if (windowAlive)
         {
-            CloseOrRestoreWindow(state, app, onDirty);
+            CloseOrRestoreWindow(state, app, onDirty, trigger, closePolicyOverride);
 
             // 关闭/归位后再判断一次：关闭成功后应允许回收后台残留进程和临时 profile。
-            windowAlive = app.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(app.Hwnd);
+            windowAlive = TrackedAppTracker.HasLiveWindow(app);
         }
 
         ReclaimResidualProcess(state, app, windowAlive, onDirty);
     }
 
-    private void CloseOrRestoreWindow(ReleaseState state, TrackedApp app, string onDirty)
+    internal static bool ShouldCloseByPolicy(string policy, ReleaseTrigger trigger) =>
+        policy switch
+        {
+            "on_release" => trigger == ReleaseTrigger.Release,
+            // daemon 退出时所有客户端都已断开，on_disconnect 也应生效，避免 ephemeral 进程泄漏。
+            "on_disconnect" => trigger is ReleaseTrigger.Disconnect or ReleaseTrigger.DaemonExit,
+            "on_daemon_exit" => trigger == ReleaseTrigger.DaemonExit,
+            _ => false,
+        };
+
+    private void CloseOrRestoreWindow(
+        ReleaseState state, TrackedApp app, string onDirty,
+        ReleaseTrigger trigger, string? closePolicyOverride)
     {
-        if (app.Owned && app.CloseWindowOnRelease)
+        string policy = closePolicyOverride ?? app.ClosePolicy;
+
+        if (string.IsNullOrEmpty(policy))
         {
-            CloseTrackedWindow(state, app, onDirty);
+            policy = app.CloseWindowOnRelease ? "on_release" : "never";
         }
-        else if (app.PlacementSaved)
+
+        bool closeByPolicy = ShouldCloseByPolicy(policy, trigger);
+
+        if (app.Owned && closeByPolicy)
         {
-            // 接管（非本会话启动）的窗口只归位、不关闭。
-            WindowManager.SetPlacement(app.Hwnd, app.Placement);
+            // abort 语义只允许安全关闭：发 WM_CLOSE，不强制结束进程，也不丢未保存内容。
+            string closeMode = onDirty == "abort" ? "safe" : onDirty;
+            string outcome = CloseTrackedWindow(state, app, closeMode);
+
+            // safe/save 未能关闭时仍需归位，不能把窗口留在已摘除的虚拟屏上。
+            if (outcome == "kept" && RestoreAppPlacements(app))
+            {
+                state.Restored.Add(app.Pid);
+            }
+        }
+        else if (RestoreAppPlacements(app))
+        {
+            // 接管（非本会话启动）的窗口只归位、不关闭；主窗口与对话框各自恢复。
             state.Restored.Add(app.Pid);
             state.Kept.Add(app.Pid);
         }
@@ -254,15 +308,17 @@ internal sealed class EnvironmentReleaser
         }
     }
 
-    private void CloseTrackedWindow(ReleaseState state, TrackedApp app, string onDirty)
+    private string CloseTrackedWindow(ReleaseState state, TrackedApp app, string closeMode)
     {
-        (string outcome, string? warning) = _apps.CloseTrackedApp(app, onDirty);
+        (string outcome, string? warning) = _apps.CloseTrackedApp(app, closeMode);
         RecordOutcome(state, app.Pid, outcome);
 
         if (warning is not null)
         {
             state.Warnings.Add(warning);
         }
+
+        return outcome;
     }
 
     private static void RecordOutcome(ReleaseState state, int pid, string outcome)
@@ -363,6 +419,52 @@ internal sealed class EnvironmentReleaser
         }
 
         return !(onDirty == "abort" && processAlive);
+    }
+
+    /// <summary>恢复应用所有存活窗口；返回是否至少恢复了一个窗口。</summary>
+    private static void ClearPositionGuard(TrackedApp app)
+    {
+        app.PositionGuard = false;
+        app.PositionGuardUntil = 0;
+
+        foreach (TrackedWindow window in app.Windows)
+        {
+            window.PositionGuard = false;
+            window.PositionGuardUntil = 0;
+        }
+    }
+
+    internal static bool RestoreAppPlacements(TrackedApp app)
+    {
+        bool restored = false;
+        app.RemoveDeadWindows();
+
+        foreach (TrackedWindow window in app.Windows)
+        {
+            if (window.Hwnd == IntPtr.Zero || !NativeMethods.IsWindow(window.Hwnd))
+            {
+                window.Alive = false;
+                continue;
+            }
+
+            NativeMethods.WINDOWPLACEMENT placement = window.OriginalSaved
+                ? window.OriginalPlacement
+                : window.CurrentPlacement;
+
+            if (WindowManager.SetPlacement(window.Hwnd, placement))
+            {
+                restored = true;
+            }
+        }
+
+        // 旧状态没有 windows[] 时退回应用级 placement。
+        if (app.Windows.Count == 0 && app.PlacementSaved &&
+            app.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(app.Hwnd))
+        {
+            restored = WindowManager.SetPlacement(app.Hwnd, app.Placement) || restored;
+        }
+
+        return restored;
     }
 
     /// <summary>释放 ref/帧/输入与显示；返回是否真正摘屏。原 finally 语义保持不变。</summary>

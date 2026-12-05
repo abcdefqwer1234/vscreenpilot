@@ -28,6 +28,21 @@
       "allow_destructive": {
         "type": "boolean",
         "description": "Default false. Required when the target is a close/delete/clear control."
+      },
+      "at": {
+        "type": "string",
+        "enum": ["center", "label", "value"],
+        "description": "Default center. label/value click left 25% / right 75%; useful for property-grid label/value cells."
+      },
+      "select_only": {
+        "type": "boolean",
+        "description": "Default false. Force SelectionItem.Select or Focus; never Invoke/Toggle/Legacy and never fall back to coordinate clicks."
+      },
+      "max_attempts": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 3,
+        "description": "Default 2. Retry with the remaining at positions when the hit element does not match the target."
       }
     },
     "required": [
@@ -105,6 +120,38 @@
           "boolean",
           "null"
         ]
+      },
+      "attempts": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "object",
+          "properties": {
+            "x": { "type": "integer" },
+            "y": { "type": "integer" },
+            "at": { "type": "string", "enum": ["center", "label", "value"] },
+            "method": { "type": ["string", "null"] },
+            "hit_element": { "type": ["object", "null"], "additionalProperties": true },
+            "hit_match": { "type": ["boolean", "null"] }
+          },
+          "additionalProperties": true
+        }
+      },
+      "hit_match": {
+        "type": [
+          "boolean",
+          "null"
+        ],
+        "description": "True when the hit/runtime_id matches the target ref; false when it landed elsewhere."
+      },
+      "hit_source": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "uia/msaa/window."
       }
     },
     "additionalProperties": true

@@ -53,6 +53,23 @@
           "error"
         ],
         "description": "Default clip: intersect the region with the virtual display and return clipped=true. error restores E_OUT_OF_BOUNDS."
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "locate",
+          "verbatim"
+        ],
+        "description": "locate (default) returns lines for clicking. verbatim requires a high-precision OCR engine; without one it returns E_OCR_ENGINE_MISSING instead of low-confidence text."
+      },
+      "lang": {
+        "type": "string",
+        "description": "Optional language tag, e.g. zh-Hans or en-US. Verbose OCR selects the matching Paddle model."
+      },
+      "joiner": {
+        "type": "string",
+        "enum": ["space", "auto", "none"],
+        "description": "Default space. auto omits spaces for CJK; none removes spaces."
       }
     }
   },
@@ -163,6 +180,12 @@
           "integer",
           "null"
         ]
+      },
+      "accuracy": {
+        "type": ["string", "null"]
+      },
+      "confidence": {
+        "type": ["number", "null"]
       }
     },
     "additionalProperties": true

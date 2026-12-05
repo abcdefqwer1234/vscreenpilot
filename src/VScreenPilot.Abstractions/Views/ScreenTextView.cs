@@ -4,7 +4,10 @@ namespace VScreenPilot.Views;
 
 public sealed record ScreenTextLineView(
     [property: JsonPropertyName("text")] string Text,
-    [property: JsonPropertyName("bounds")] BoundsView Bounds);
+    [property: JsonPropertyName("bounds")] BoundsView Bounds,
+    [property: JsonPropertyName("confidence")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    double? Confidence = null);
 
 /// <summary>`read_screen_text` 的输出视图。</summary>
 public sealed record ScreenTextView(
@@ -23,7 +26,13 @@ public sealed record ScreenTextView(
     [property: JsonPropertyName("ocr_source_width")] int? OcrSourceWidth = null,
     [property: JsonPropertyName("ocr_source_height")] int? OcrSourceHeight = null,
     [property: JsonPropertyName("ocr_scaled_width")] int? OcrScaledWidth = null,
-    [property: JsonPropertyName("ocr_scaled_height")] int? OcrScaledHeight = null);
+    [property: JsonPropertyName("ocr_scaled_height")] int? OcrScaledHeight = null,
+    [property: JsonPropertyName("accuracy")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Accuracy = null,
+    [property: JsonPropertyName("confidence")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    double? Confidence = null);
 
 /// <summary>`click_text` 的输出视图。</summary>
 public sealed record ClickTextView(

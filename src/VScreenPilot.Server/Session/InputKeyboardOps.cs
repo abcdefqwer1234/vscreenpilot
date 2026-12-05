@@ -366,8 +366,10 @@ internal sealed class InputKeyboardOps
     public PressKeysView PressKeys(
         string keys, bool keepForeground = false, int? pid = null,
         bool allowSystemKeys = false, bool observe = true, long? hwnd = null,
-        string? target = null) =>
-        PressKeySequence(new[] { keys }, keepForeground, pid, allowSystemKeys, observe, hwnd, target);
+        string? target = null, int holdMs = 0, int repeat = 1, int delayMs = 0) =>
+        PressKeySequence(
+            new[] { keys }, keepForeground, pid, allowSystemKeys, observe, hwnd, target,
+            holdMs, repeat, delayMs);
 
     /// <summary>
     /// 在一次前台租约内发送多个按键序列，供菜单导航（Alt+D → Down → Enter 等）使用。
@@ -380,12 +382,19 @@ internal sealed class InputKeyboardOps
         bool allowSystemKeys = false,
         bool observe = true,
         long? hwnd = null,
-        string? target = null)
+        string? target = null,
+        int holdMs = 0,
+        int repeat = 1,
+        int delayMs = 0)
     {
         if (keys.Count == 0)
         {
             throw new ToolException("E_INVALID_ARG", "按键序列不能为空");
         }
+
+        holdMs = Math.Clamp(holdMs, 0, 10_000);
+        repeat = Math.Clamp(repeat, 1, 100);
+        delayMs = Math.Clamp(delayMs, 0, 5_000);
 
         foreach (string key in keys)
         {
@@ -427,7 +436,7 @@ internal sealed class InputKeyboardOps
                     ? _host._display.CaptureSignature(display, display.X, display.Y, display.Width, display.Height)
                     : null;
 
-                double injectMs = InjectSequence(keys, allowSystemKeys);
+                double injectMs = InjectSequence(keys, allowSystemKeys, holdMs, repeat, delayMs);
 
                 ObserveSignature? observeAfter = observeBefore is null
                     ? null
@@ -508,28 +517,39 @@ internal sealed class InputKeyboardOps
         }
     }
 
-    private double InjectSequence(IReadOnlyList<string> keys, bool allowSystemKeys)
+    private double InjectSequence(
+        IReadOnlyList<string> keys, bool allowSystemKeys,
+        int holdMs, int repeat, int delayMs)
     {
         double injectMs = 0;
         int sent = 0;
 
         foreach (string key in keys)
         {
-            if (_host._session.Cancellation().IsCancellationRequested)
+            for (int iteration = 0; iteration < repeat; iteration++)
             {
-                throw new ToolException(
-                    "E_CANCELLED",
-                    "press_keys 已被取消，停止继续注入",
-                    new JsonObject { ["sent"] = sent },
-                    retryable: true,
-                    hint: "重新调用；已发送的按键不会自动撤销",
-                    stage: "input");
+                if (_host._session.Cancellation().IsCancellationRequested)
+                {
+                    throw new ToolException(
+                        "E_CANCELLED",
+                        "press_keys 已被取消，停止继续注入",
+                        new JsonObject { ["sent"] = sent },
+                        retryable: true,
+                        hint: "重新调用；已发送的按键不会自动撤销",
+                        stage: "input");
+                }
+
+                var watch = Stopwatch.StartNew();
+                InputInjector.PressKeys(key, allowSystemKeys, holdMs);
+                sent++;
+                injectMs += watch.Elapsed.TotalMilliseconds;
+
+                if (iteration < repeat - 1 && delayMs > 0)
+                {
+                    Thread.Sleep(delayMs);
+                }
             }
 
-            var watch = Stopwatch.StartNew();
-            InputInjector.PressKeys(key, allowSystemKeys);
-            sent++;
-            injectMs += watch.Elapsed.TotalMilliseconds;
             Thread.Sleep(120);
         }
 

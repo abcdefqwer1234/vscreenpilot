@@ -8,8 +8,8 @@ $defsDir = Join-Path $root 'src\VScreenPilot.Server\Tools\Definitions'
 $defs = Get-ChildItem -LiteralPath $defsDir -Filter '*.json' | ForEach-Object {
     [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
 }
-if ($defs.Count -ne 30) { $fail.Add("tool definitions: $($defs.Count) != 30") }
-if (-not $text.Contains('30 个工具')) { $fail.Add('tech doc missing: 30 个工具') }
+if ($defs.Count -ne 41) { $fail.Add("tool definitions: $($defs.Count) != 41") }
+if (-not $text.Contains('41 个工具')) { $fail.Add('tech doc missing: 41 个工具') }
 foreach ($def in $defs) {
     if (-not $text.Contains($def.name)) { $fail.Add("tech doc missing tool: $($def.name)") }
 }
@@ -38,7 +38,7 @@ foreach ($env in $envs) {
     if (-not $text.Contains($env)) { $fail.Add("tech doc missing env var: $env") }
 }
 
-foreach ($required in @('单客户端 6 帧', '63 个工具错误码')) {
+foreach ($required in @('单客户端 6 帧', '76 个工具错误码')) {
     if (-not $text.Contains($required)) { $fail.Add("tech doc missing: $required") }
 }
 
@@ -48,3 +48,7 @@ if ($fail.Count -gt 0) {
     exit 1
 }
 Write-Host "[ok] doc facts: $($defs.Count) tools, $($codes.Count) error codes, $($envs.Count) env vars"
+
+
+
+

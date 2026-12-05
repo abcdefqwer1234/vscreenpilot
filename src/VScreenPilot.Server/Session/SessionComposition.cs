@@ -1,5 +1,6 @@
 
 using VScreenPilot.Apps;
+using VScreenPilot.Errors;
 using VScreenPilot.Platform.Displays;
 using VScreenPilot.Infrastructure;
 using VScreenPilot.Server.Infrastructure;
@@ -37,7 +38,7 @@ internal static class SessionComposition
                     null, null, null, null, scale, null, StoreFrame: false, previewScale)),
                 host.CancellationProbe));
         host._capture = new ScreenCaptureService(new ScreenCaptureContext(
-            host.EnsureEnvironmentFast, host.CaptureOps.CaptureRegion,
+            host.EnsureEnvironmentForCapture, host.CaptureOps.CaptureRegion,
             host.CaptureOps.StoreFrame, host._paths.ValidateSavePath));
         host._screenText = new ScreenTextService(new ScreenTextContext(
             host.EnsureEnvironmentFast, host.CaptureOps.CaptureRegion,
@@ -56,7 +57,9 @@ internal static class SessionComposition
             new DisplayGeometry(
                 SessionManager.VirtualWidth,
                 SessionManager.VirtualHeight,
-                SessionManager.VirtualRefresh));
+                SessionManager.VirtualRefresh,
+                SessionManager.HostDisplayMode,
+                SessionManager.HostOptions.AllowPhysicalFallback));
         host._environment = new EnvironmentReporter(
             new EnvironmentRuntimeContext(
                 host.Metrics,
@@ -80,7 +83,25 @@ internal static class SessionComposition
                 () => host._display.State.AdoptedOrphan, () => host._display.State.RecreateCount,
                 () => host._display.State.VddReopenCount, () => host._display.State.PositionFallback),
             new EnvironmentDisplayContext(host._display.Vdd, () => host._display.State.Index,
-                () => host._display.State.DeviceName, host.EnsureEnvironment, host.LifecycleOps.OwnDisplay));
+                () => host._display.State.DeviceName, host.EnsureEnvironment, host.LifecycleOps.OwnDisplay)
+            {
+                Snapshot = () => new EnvironmentDisplaySnapshot(
+                    host._display.Mode,
+                    host._display.EffectiveMode,
+                    host._display.DisplayState,
+                    Interlocked.Read(ref host._display.State.DisplayEpoch),
+                    host._display.CurrentWorkArea,
+                    host._display.Isolation,
+                    host._display.State.RecoveryStage,
+                    host._display.State.RecoveryAttempts,
+                    host._display.State.LastRecoveryError,
+                    host._display.State.DisplayDegraded,
+                    host._display.State.RequestedWidth,
+                    host._display.State.RequestedHeight,
+                    host._display.State.ActualWidth,
+                    host._display.State.ActualHeight,
+                    host._display.State.SupportedModes),
+            });
         host._tracker = new TrackedAppTracker(new TrackedAppContext(host._apps, host._gate, host.ClientOps.IsOwned, host._log));
         host._stateKeeper = new SessionStateKeeper(
             new SessionStateContext(host._gate, host._stateStore, host._display.State, host._apps, host._log));
@@ -97,7 +118,8 @@ internal static class SessionComposition
         host._launcher = new AppLauncher(
             new LaunchSessionContext(host._log, host._job, host.Clients, host._gate, host.LifecycleOps.SaveState),
             new LaunchAppContext(host._apps, host.Uia, host.EnsureEnvironment, host._paths.Resolve,
-                host.LifecycleOps.EnsureAppAllowed, host.ClientOps.IsOwned, TrackedAppTracker.IsLive),
+                host.LifecycleOps.EnsureAppAllowed, host.ClientOps.IsOwned, TrackedAppTracker.IsLive,
+                host.ClientOps.DropClientRefs),
             new LaunchFocusContext(previous => host.InputOps.RestoreForeground(previous, logFailure: true),
                 host.FocusOps.StartFocusGuard, () => host.FocusOps.PauseFocusGuard(), host.FocusOps.ResumeFocusGuard, host.InputOps.EnsureForeground));
     }
@@ -125,8 +147,22 @@ internal static class SessionComposition
             new WaitDisplayContext(host.EnsureEnvironmentFast, host.CaptureOps.CaptureRegion),
             new WaitSessionContext(host.TryEnterRead, host.ExitRead, () => host.IsReadLockHeld,
                 () => host.Cancellation.IsCancellationRequested, ToolProgress.Report),
-            new WaitAppContext(host.FindLiveTrackedApp, host.LifecycleOps.OwnedAppsSnapshotCore,
-                host.VerifyOps.TrackedPids, host.Uia),
+            new WaitAppContext(
+                host.FindLiveTrackedApp,
+                host.LifecycleOps.OwnedAppsSnapshotCore,
+                host.VerifyOps.TrackedPids,
+                host.Uia,
+                reference =>
+                {
+                    try
+                    {
+                        return host._resolver.Require(reference);
+                    }
+                    catch (ToolException)
+                    {
+                        return null;
+                    }
+                }),
             new WaitFrameContext(
                 (source, x, y, w, h) => host._regionVerifier.ResolveBaselineFrame(source, x, y, w, h),
                 host._regionVerifier.FramesJson, host.VisualOps.MatchVisual));
@@ -138,7 +174,7 @@ internal static class SessionComposition
             new InputSessionContext(host._log, host.Clients, () => host.Cancellation),
             new InputFocusContext(host.InputOps.EnsureForeground, host.InputOps.IsAppForeground, previous => host.InputOps.RestoreForeground(previous),
                 host.FocusOps.PauseFocusGuard, host.FocusOps.ResumeFocusGuard, host.FocusOps.ResumeFocusGuardForce,
-                () => host._cursorGuard!.Pause(), () => host._cursorGuard!.Resume()),
+                () => host._cursorGuard?.Pause(), () => host._cursorGuard?.Resume()),
             new InputDisplayContext(host.EnsureEnvironmentFast, host.EnsureEnvironment,
                 host.InputOps.RequireWindowOnDisplay, host.InputOps.RequirePointInDisplay, host.ObserveOps.CaptureSignature,
                 () => EnvironmentProbe.IsInputDesktopAvailable()),
@@ -166,7 +202,9 @@ internal static class SessionComposition
                     host.InputOps.PressKeys(keys, kf, pid, sys, obs, hwnd, target),
                 host.ResetUia),
             new ElementFocusContext(host.InputOps.EnsureForeground, () => host.FocusOps.PauseFocusGuard(),
-                host.FocusOps.ResumeFocusGuard, previous => host.InputOps.RestoreForeground(previous)));
+                host.FocusOps.ResumeFocusGuard, () => host._cursorGuard?.Pause(),
+                () => host._cursorGuard?.Resume(),
+                previous => host.InputOps.RestoreForeground(previous)));
     }
 
     private static void BuildCapture(SessionManager host)
@@ -198,6 +236,12 @@ internal static class SessionComposition
     private static void BuildMaintenance(SessionManager host)
     {
         host.MaintenanceService = new MaintenanceService(new MaintenanceContext(host.ArtifactRoot, () => Volatile.Read(ref host._disposed) != 0, () => host.LifecycleOps.ArtifactDirectorySnapshot(), host._log, host.ClientOps.ReapOrphans));
+        host.PositionGuard = new WindowPositionGuard(new PositionGuardContext(
+            () => host._display.OwnDisplay(),
+            host._apps,
+            host.ClientOps.IsOwned,
+            TrackedAppTracker.IsLive,
+            host._log));
         AppLauncher.CleanupStaleProfiles();
         host.ArtifactOps.SweepOldArtifacts();
         host.LifecycleOps.RecoverFromPreviousCrash();

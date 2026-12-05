@@ -8,6 +8,8 @@ VScreenPilot 以 MIT 许可发布（见 `LICENSE`）。发布产物包含以下�
 | Microsoft.Extensions.Hosting | 宿主与依赖注入 | MIT，Copyright (c) .NET Foundation and Contributors |
 | ModelContextProtocol（C# SDK） | MCP 协议实现 | MIT，Copyright (c) Model Context Protocol a Series of LF Projects, LLC |
 | Interop.UIAutomationClient | UI Automation COM 互操作 | MIT，Copyright (c) Microsoft Corporation |
+| PaddleOCRSharp | 高精度 OCR（`read_screen_text(mode=verbatim)`） | Apache-2.0，Copyright (c) raoyutian / Guangzhou Yingtian Information Technology Co., Ltd. |
+| Paddle.Runtime.win_x64（含 Paddle Inference/OpenCV/MKL 运行库） | PaddleOCR 原生推理 | Apache-2.0 及其子组件各自许可；发布产物随附原始 LICENSE/THIRD-PARTY 文件 |
 
 以下组件**不随包分发**，由用户自行安装：
 

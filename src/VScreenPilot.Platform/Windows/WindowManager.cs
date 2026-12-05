@@ -124,6 +124,12 @@ internal static class WindowManager
                     return true;
                 }
 
+                if (NativeMethods.IsIconic(hwnd))
+                {
+                    // 最小化窗口 rect 通常是 -32000,-32000，不能当作可放置的主窗口。
+                    return true;
+                }
+
                 _ = NativeMethods.GetWindowThreadProcessId(hwnd, out uint ownerPid);
                 if (ownerPid != (uint)pid)
                 {
@@ -317,7 +323,7 @@ internal static class WindowManager
         return AttachAndSetForeground(hwnd);
     }
 
-    private static bool IsWindowResponsive(IntPtr hwnd) =>
+    internal static bool IsWindowResponsive(IntPtr hwnd) =>
         NativeMethods.SendMessageTimeoutW(
             hwnd, NativeMethods.WmNull, IntPtr.Zero, IntPtr.Zero,
             NativeMethods.SmtoAbortIfHung, 120, out _) != IntPtr.Zero;
@@ -379,22 +385,66 @@ internal static class WindowManager
         return NativeMethods.SetWindowPlacement(hwnd, ref placement);
     }
 
-    public static void MoveAndMaximize(IntPtr hwnd, int x, int y, int width, int height)
+    public static bool MoveAndMaximize(IntPtr hwnd, int x, int y, int width, int height)
     {
-        NativeMethods.ShowWindow(hwnd, NativeMethods.SwRestore);
-        NativeMethods.SetWindowPos(
+        if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
+        {
+            return false;
+        }
+
+        if (NativeMethods.IsIconic(hwnd))
+        {
+            NativeMethods.ShowWindow(hwnd, NativeMethods.SwRestore);
+        }
+
+        bool moved = NativeMethods.SetWindowPos(
             hwnd, IntPtr.Zero, x, y, width, height,
             NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate | NativeMethods.SwpShowWindow);
-        NativeMethods.ShowWindow(hwnd, NativeMethods.SwMaximize);
+
+        bool maximized = NativeMethods.ShowWindow(hwnd, NativeMethods.SwMaximize);
+        _ = maximized; // ShowWindow 的返回值是“之前是否可见”，不是成功/失败
+        return moved && NativeMethods.IsWindow(hwnd);
     }
 
     /// <summary>移到目标矩形但不最大化；用于“放到虚拟屏、保持窗口形态”的附着场景。</summary>
-    public static void MoveResize(IntPtr hwnd, int x, int y, int width, int height)
+    public static bool MoveResize(IntPtr hwnd, int x, int y, int width, int height)
     {
-        NativeMethods.ShowWindow(hwnd, NativeMethods.SwRestore);
-        NativeMethods.SetWindowPos(
+        if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
+        {
+            return false;
+        }
+
+        if (NativeMethods.IsIconic(hwnd))
+        {
+            NativeMethods.ShowWindow(hwnd, NativeMethods.SwRestore);
+        }
+
+        bool moved = NativeMethods.SetWindowPos(
             hwnd, IntPtr.Zero, x, y, width, height,
             NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate | NativeMethods.SwpShowWindow);
+        return moved && NativeMethods.IsWindow(hwnd);
+    }
+
+    /// <summary>目标窗口是否最小化（rect 通常是 -32000,-32000）。</summary>
+    public static bool IsMinimized(IntPtr hwnd) =>
+        hwnd != IntPtr.Zero && NativeMethods.IsIconic(hwnd);
+
+    /// <summary>把最小化窗口恢复后再读取 rect；用于排除 -32000 假窗口。</summary>
+    public static bool Restore(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
+        {
+            return false;
+        }
+
+        if (!NativeMethods.IsIconic(hwnd))
+        {
+            return true;
+        }
+
+        NativeMethods.ShowWindow(hwnd, NativeMethods.SwRestore);
+        Thread.Sleep(120);
+        return !NativeMethods.IsIconic(hwnd);
     }
 
     /// <summary>

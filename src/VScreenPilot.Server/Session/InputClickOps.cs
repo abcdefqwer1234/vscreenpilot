@@ -52,8 +52,11 @@ internal sealed class InputClickOps
     /// <summary>按 element_ref 点击：优先 UIA pattern，其次消息/输入通道。</summary>
     public ClickRefView ClickElementRef(
         string reference, string? channel, bool keepForeground, bool fallbackInput = false,
-        bool allowDestructive = false) =>
-        RefOps.ClickElementRef(reference, channel, keepForeground, fallbackInput, allowDestructive);
+        bool allowDestructive = false, string? at = null, bool selectOnly = false,
+        int maxAttempts = 2) =>
+        RefOps.ClickElementRef(
+            reference, channel, keepForeground, fallbackInput, allowDestructive,
+            at, selectOnly, maxAttempts);
 
     public ClickView Click(SessionClickRequest request)
     {
@@ -83,7 +86,7 @@ internal sealed class InputClickOps
 
         // 注入前做只读命中测试：既用于报告 hit_element，也用于破坏性目标护栏。
         (UiaElementInfo? hitInfo, HitElementView? hitView, string hitSource) =
-            ProbeHit(request.X, request.Y, app.Pid);
+            ProbeHitAt(request.X, request.Y, app.Pid);
         hitView = DestructiveTargetGuard.Check(
             hitInfo, request.X, request.Y, request.AllowDestructive, "click") ?? hitView;
         FocusElementView? focusBefore = CaptureFocus(app.Pid);
@@ -162,6 +165,22 @@ internal sealed class InputClickOps
               !observed.Changed &&
               focusChanged != true &&
               (hitInfo is not null || hitSource == "window");
+        string? boundsSource = hitSource is "uia" or "msaa" or "window" ? hitSource : null;
+        double? dpiScale = null;
+
+        try
+        {
+            uint dpi = NativeMethods.GetDpiForWindow(app.Hwnd);
+
+            if (dpi > 0)
+            {
+                dpiScale = Math.Round(dpi / 96.0, 3);
+            }
+        }
+        catch (Exception exception)
+        {
+            LogSink.Debug($"读取窗口 DPI 失败: {exception.Message}");
+        }
 
         return new ClickView(
             request.X,
@@ -191,7 +210,10 @@ internal sealed class InputClickOps
             opened is null
                 ? null
                 : new OpenedDialogView(
-                    opened.Hwnd.ToInt64(), opened.Title, opened.ClassName));
+                    opened.Hwnd.ToInt64(), opened.Title, opened.ClassName),
+            HitMatch: null,
+            BoundsSource: boundsSource,
+            DpiScale: dpiScale);
     }
 
     private FocusElementView? CaptureFocus(int pid)
@@ -265,7 +287,7 @@ internal sealed class InputClickOps
     /// 只读命中测试：优先 UIA ElementFromPoint；UIA 不可用时退回 WindowFromPoint，
     /// 至少报告点到了哪个窗口。失败不阻塞点击。
     /// </summary>
-    private (UiaElementInfo? Info, HitElementView? View, string Source) ProbeHit(
+    internal (UiaElementInfo? Info, HitElementView? View, string Source) ProbeHitAt(
         int x, int y, int pid)
     {
         UiaElementInfo? info = _host.UiaGuardOps.DescribeAtPoint(x, y, pid);

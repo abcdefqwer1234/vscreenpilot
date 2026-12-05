@@ -12,12 +12,15 @@ public sealed class ToolCatalogTests
     private static readonly string[] Expected =
     [
         "assert_region", "capture_screen", "click", "click_ref", "click_text",
-        "close_tab", "find_element", "gesture", "get_element_text", "get_environment", "get_log",
+        "close_tab", "copy_text", "ensure_display", "ensure_on_display", "expand_element",
+        "find_element", "gesture", "get_element_text", "get_environment", "get_log",
         "get_processes", "get_ui_tree", "invoke_element", "launch_or_place_app", "lease_input",
-        "list_windows", "match_visual", "press_keys", "read_screen_text", "read_table",
+        "list_windows", "match_visual", "press_keys", "read_clipboard", "read_element",
+        "read_property_grid", "read_screen_text", "read_table", "refresh_element",
         "release_environment",
-        "run_script", "run_actions", "select_tab", "set_display", "set_element_value", "snapshot",
-        "type_text", "wait_for",
+        "run_script", "run_actions", "select_element", "select_tab", "set_display",
+        "set_element_value", "snapshot",
+        "type_text", "wait_for", "wait_for_clipboard_change", "write_clipboard",
     ];
 
     private static Dictionary<string, ToolDescriptor> Catalog()

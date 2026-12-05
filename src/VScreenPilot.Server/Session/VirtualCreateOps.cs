@@ -239,10 +239,69 @@ internal sealed class VirtualCreateOps
     {
         failure = null;
         _core.State.PositionFallback = false;
+        _core.State.RequestedWidth = _core._width;
+        _core.State.RequestedHeight = _core._height;
+        _core.State.SupportedModes = DisplayTopology.EnumerateModes(deviceName);
+
+        if (TryActivateExact(deviceName, (_core._width, _core._height, _core._refresh), out failure))
+        {
+            _core.State.DisplayDegraded = false;
+            _core.State.ActualWidth = _core._width;
+            _core.State.ActualHeight = _core._height;
+            return true;
+        }
+
+        // 请求模式被驱动拒绝（常见于 1600×1000）：选择当前模式或最接近的可用模式，
+        // 保证整个会话仍可用，并明确报告 display_degraded。
+        (int Width, int Height, int Frequency)? fallback = DisplayTopology.PickFallbackMode(
+            deviceName, _core._width, _core._height, _core._refresh);
+
+        if (fallback is null)
+        {
+            return false;
+        }
+
+        (int fallbackWidth, int fallbackHeight, int fallbackRefresh) = fallback.Value;
+
+        if (fallbackWidth == _core._width && fallbackHeight == _core._height)
+        {
+            return false;
+        }
+
+        _core._log.Warn(
+            $"请求模式 {_core._width}×{_core._height}@{_core._refresh} 不可用，回退到 " +
+            $"{fallbackWidth}×{fallbackHeight}@{fallbackRefresh}");
+
+        string? fallbackFailure = null;
+
+        if (!TryActivateExact(
+                deviceName, (fallbackWidth, fallbackHeight, fallbackRefresh), out fallbackFailure))
+        {
+            failure = $"requested_failed={failure}; fallback_failed={fallbackFailure}";
+            return false;
+        }
+
+        _core.State.DisplayDegraded = true;
+        _core.State.RequestedWidth = _core._width;
+        _core.State.RequestedHeight = _core._height;
+        _core.State.ActualWidth = fallbackWidth;
+        _core.State.ActualHeight = fallbackHeight;
+        _core._width = fallbackWidth;
+        _core._height = fallbackHeight;
+        _core._refresh = fallbackRefresh;
+        failure = $"requested={_core.State.RequestedWidth}x{_core.State.RequestedHeight} " +
+                  $"fallback={fallbackWidth}x{fallbackHeight}@{fallbackRefresh}";
+        return true;
+    }
+
+    private bool TryActivateExact(
+        string deviceName, (int Width, int Height, int Frequency) mode, out string? failure)
+    {
+        failure = null;
         (int x, int y) = _core.ExpectedPosition();
 
         int setResult = DisplayTopology.SetModeAndPosition(
-            deviceName, (_core._width, _core._height, _core._refresh), (x, y), out int applyResult);
+            deviceName, mode, (x, y), out int applyResult);
 
         if (!DisplayTopology.WaitUntil(
                 () => DisplayTopology.FindParsecDisplayByDevice(deviceName) is { Attached: true },
@@ -251,7 +310,7 @@ internal sealed class VirtualCreateOps
             int extendResult = DisplayTopology.ExtendDesktop();
             _core._log.Warn($"SetDisplayConfig(EXTEND)={extendResult}，重试设置虚拟屏模式");
             setResult = DisplayTopology.SetModeAndPosition(
-                deviceName, (_core._width, _core._height, _core._refresh), (x, y), out applyResult);
+                deviceName, mode, (x, y), out applyResult);
         }
 
         bool settled = DisplayTopology.WaitUntil(
@@ -259,8 +318,8 @@ internal sealed class VirtualCreateOps
             {
                 DisplayInfo? display = DisplayTopology.FindParsecDisplayByDevice(deviceName);
                 return display is not null &&
-                       display.Width == _core._width &&
-                       display.Height == _core._height &&
+                       display.Width == mode.Width &&
+                       display.Height == mode.Height &&
                        display.X == x &&
                        display.Y == y;
             },
@@ -273,8 +332,8 @@ internal sealed class VirtualCreateOps
             // Windows/VDD 可能忽略 dmPosition，把新屏固定在主屏右侧。
             // 只要分辨率正确且已挂载，就接受实际坐标（否则整个 profile 直接不可用）。
             if (current is { Attached: true } &&
-                current.Width == _core._width &&
-                current.Height == _core._height)
+                current.Width == mode.Width &&
+                current.Height == mode.Height)
             {
                 _core.State.PositionFallback = true;
                 failure =

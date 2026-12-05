@@ -1,0 +1,34 @@
+{
+  "name": "read_clipboard",
+  "title": "Read clipboard",
+  "description": "Read the current clipboard text and sequence number. Sequence lets a caller prove that a later Ctrl+C actually changed the clipboard instead of reusing stale text.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "text": { "type": ["string", "null"] },
+      "sequence": { "type": ["integer", "null"] },
+      "length": { "type": ["integer", "null"] },
+      "has_non_text": { "type": ["boolean", "null"] },
+      "changed": { "type": ["boolean", "null"] },
+      "code": { "type": ["string", "null"] },
+      "message": { "type": ["string", "null"] }
+    },
+    "additionalProperties": true
+  },
+  "readOnly": true,
+  "destructive": false,
+  "timeoutMs": 10000,
+  "policy": {
+    "mutates": false,
+    "lease": "None",
+    "sessionRead": true,
+    "sessionWrite": false,
+    "bypassWriteLock": false,
+    "writeTimeoutMs": 30000
+  }
+}

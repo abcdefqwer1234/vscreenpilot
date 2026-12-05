@@ -91,6 +91,13 @@ internal sealed class SessionLifecycleOps
     public EnvironmentView GetEnvironment(bool ensure = false) =>
         _host._environment.GetEnvironment(ensure);
 
+    /// <summary>显式挂载/修复显示；与只读 get_environment 分离，避免读工具承担写副作用。</summary>
+    public EnvironmentView EnsureDisplay()
+    {
+        _host.EnsureEnvironment();
+        return _host._environment.GetEnvironment(ensure: false);
+    }
+
     /// <summary>运行期切换虚拟屏几何；只影响本会话的虚拟屏。</summary>
     public System.Text.Json.Nodes.JsonObject SetDisplay(
         int width, int height, int refresh, bool reposition = true, bool fitWindows = false)
@@ -177,10 +184,12 @@ internal sealed class SessionLifecycleOps
 
     public ReleaseReport ReleaseEnvironment(
         bool keepDisplay, string onDirty = "abort", bool allowDataLoss = false,
-        bool forceRemoveDisplay = false, bool forceAllClients = false)
+        bool forceRemoveDisplay = false, bool forceAllClients = false,
+        ReleaseTrigger trigger = ReleaseTrigger.Release, string? closePolicyOverride = null)
     {
         ReleaseReport report = _host._releaserService.Release(
-            keepDisplay, onDirty, allowDataLoss, forceRemoveDisplay, forceAllClients);
+            keepDisplay, onDirty, allowDataLoss, forceRemoveDisplay, forceAllClients,
+            trigger, closePolicyOverride);
 
         if (report.DisplayRemoved)
         {
@@ -207,6 +216,83 @@ internal sealed class SessionLifecycleOps
 
     internal void EnsureAppAllowed(string? path) => _host._allowlist.Ensure(path);
 
+    /// <summary>停止 daemon 前把所有存活窗口恢复到原始位置；原始位置仍在虚拟屏时迁到主屏。</summary>
+    internal void RelocateWindowsBeforeDisplayRemoval()
+    {
+        DisplayInfo? primary = null;
+        IReadOnlyList<DisplayInfo> displays = DisplayTopology.List();
+
+        foreach (DisplayInfo candidate in displays)
+        {
+            if (candidate.Primary)
+            {
+                primary = candidate;
+                break;
+            }
+        }
+
+        primary ??= displays.Count > 0 ? displays[0] : null;
+        IReadOnlyList<TrackedApp> apps;
+
+        lock (_host._gate)
+        {
+            apps = _host._apps.Snapshot();
+        }
+
+        foreach (TrackedApp app in apps)
+        {
+            try
+            {
+                EnvironmentReleaser.RestoreAppPlacements(app);
+
+                if (primary is null)
+                {
+                    continue;
+                }
+
+                foreach (TrackedWindow window in app.Windows)
+                {
+                    if (window.Hwnd == IntPtr.Zero || !NativeMethods.IsWindow(window.Hwnd))
+                    {
+                        continue;
+                    }
+
+                    WindowInfo? info = WindowManager.FromHandle(window.Hwnd);
+
+                    if (info is null)
+                    {
+                        continue;
+                    }
+
+                    long centerX = info.Rect.Left + info.Width / 2L;
+                    long centerY = info.Rect.Top + info.Height / 2L;
+                    bool onPrimary =
+                        centerX >= primary.X &&
+                        centerX < (long)primary.X + primary.Width &&
+                        centerY >= primary.Y &&
+                        centerY < (long)primary.Y + primary.Height;
+
+                    if (onPrimary)
+                    {
+                        continue;
+                    }
+
+                    int x = Math.Clamp(
+                        info.Rect.Left, primary.X,
+                        Math.Max(primary.X, primary.X + primary.Width - info.Width));
+                    int y = Math.Clamp(
+                        info.Rect.Top, primary.Y,
+                        Math.Max(primary.Y, primary.Y + primary.Height - info.Height));
+                    WindowManager.MoveTo(window.Hwnd, x, y);
+                }
+            }
+            catch (Exception exception)
+            {
+                _host._log.Warn($"停止前归位窗口失败 pid={app.Pid}: {exception.Message}");
+            }
+        }
+    }
+
 
     public void Dispose()
     {
@@ -215,13 +301,32 @@ internal sealed class SessionLifecycleOps
             return;
         }
 
-        _host.MaintenanceService.Dispose();
-        _host.FocusOps.StopFocusGuard();
-
         // 清理不能无限等：如果某个 handler 卡在 UIA COM 里并持有 _host._gate，
         // 直接 Dispose 会让宿主退出永久挂起。给 3s 预算，超时就做最小清理。
+        // 窗口归位、释放环境、UIA/COM 释放都必须在这个预算内完成。
         Task cleanup = Task.Run(() =>
         {
+            try
+            {
+                _host.MaintenanceService.Dispose();
+                _host.PositionGuard?.Dispose();
+                _host.FocusOps.StopFocusGuard();
+            }
+            catch (Exception exception)
+            {
+                LogSink.Debug($"停用维护服务失败: {exception.Message}");
+            }
+
+            try
+            {
+                // 摘屏前必须先把仍然存活的受管窗口（主窗口+对话框）归位到主屏。
+                RelocateWindowsBeforeDisplayRemoval();
+            }
+            catch (Exception exception)
+            {
+                _host._log.Warn($"停止前归位窗口失败: {exception.Message}");
+            }
+
             try
             {
                 // 进程退出必须摘屏并回收本会话进程；不能沿用 abort 的“保留窗口/保留屏”语义，
@@ -231,11 +336,24 @@ internal sealed class SessionLifecycleOps
                     onDirty: "force",
                     allowDataLoss: true,
                     forceRemoveDisplay: true,
-                    forceAllClients: true);
+                    forceAllClients: true,
+                    trigger: ReleaseTrigger.DaemonExit);
             }
             catch (Exception exception)
             {
                 _host._log.Error("释放环境失败", exception);
+            }
+
+            try
+            {
+                _host._screenText?.Dispose();
+                _host._uiaHost.Dispose();
+                _host.Snapshots.Dispose();
+                _host.ScreenCapture.Dispose();
+            }
+            catch (Exception exception)
+            {
+                LogSink.Debug($"忽略异常: {exception.Message}");
             }
         });
 
@@ -257,19 +375,6 @@ internal sealed class SessionLifecycleOps
             {
                 _host._log.Warn($"强制摘屏失败: {exception.Message}");
             }
-        }
-
-        // 会话结束时统一释放 UIA COM 引用（当前 + 退休实例）。
-        try
-        {
-            _host._uiaHost.Dispose();
-            _host.Snapshots.Dispose();
-            _host.ScreenCapture.Dispose();
-        }
-        catch (Exception exception)
-        {
-            // 退出路径上的释放失败不影响进程结束。
-            LogSink.Debug($"忽略异常: {exception.Message}");
         }
 
         _host._job.Dispose();

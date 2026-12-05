@@ -238,7 +238,7 @@ internal sealed class InputTextOps
     {
         var stopwatch = Stopwatch.StartNew();
         string? before = target?.GetText(65536);
-        string? previous = null;
+        ClipboardSnapshot? previous = null;
 
         try
         {

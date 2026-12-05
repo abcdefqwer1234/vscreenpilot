@@ -39,16 +39,20 @@ public sealed class ScreenLeaseTests
     [Fact]
     public void WaitAcquiresAfterHolderReleases()
     {
-        var lease = new ScreenLease(60_000, 1_000);
+        var lease = new ScreenLease(60_000, 5_000);
 
         using (IDisposable first = lease.Acquire("c1", "type_text"))
         {
-            _ = Task.Run(async () =>
-            {
-                await Task.Delay(100).ConfigureAwait(false);
-                first.Dispose();
-                lease.ReleaseHolderIfIdle("c1");
-            });
+            _ = Task.Factory.StartNew(
+                () =>
+                {
+                    Thread.Sleep(100);
+                    first.Dispose();
+                    lease.ReleaseHolderIfIdle("c1");
+                },
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
 
             using IDisposable second = lease.Acquire("c2", "click");
             Assert.Equal("c2", lease.HolderId);

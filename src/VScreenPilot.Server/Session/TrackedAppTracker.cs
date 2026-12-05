@@ -28,13 +28,28 @@ internal sealed class TrackedAppTracker
     /// </summary>
     public static bool IsLive(TrackedApp app)
     {
-        if (app.Hwnd == IntPtr.Zero || !NativeMethods.IsWindow(app.Hwnd))
+        if (IsLiveWindow(app.Hwnd, app.Pid))
+        {
+            return true;
+        }
+
+        // 主窗口可能已关闭，但对话框/弹出窗仍存活；不能因此把整个 app 判死。
+        return app.Windows.Any(window => IsLiveWindow(window.Hwnd, app.Pid));
+    }
+
+    public static bool HasLiveWindow(TrackedApp app) =>
+        IsLiveWindow(app.Hwnd, app.Pid) ||
+        app.Windows.Any(window => IsLiveWindow(window.Hwnd, app.Pid));
+
+    private static bool IsLiveWindow(IntPtr hwnd, int pid)
+    {
+        if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
         {
             return false;
         }
 
-        _ = NativeMethods.GetWindowThreadProcessId(app.Hwnd, out uint ownerPid);
-        return ownerPid == (uint)app.Pid;
+        _ = NativeMethods.GetWindowThreadProcessId(hwnd, out uint ownerPid);
+        return ownerPid == (uint)pid;
     }
 
     public TrackedApp? LastLive()
@@ -137,6 +152,7 @@ internal sealed class TrackedAppTracker
         app.Pid = candidate.Pid;
         app.Hwnd = candidate.Hwnd;
         app.Title = candidate.Title;
+        app.IsDialogRoot = false;
         app.Placement = WindowManager.GetPlacement(candidate.Hwnd);
         app.PlacementSaved = true;
         return true;

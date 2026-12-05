@@ -163,7 +163,7 @@ internal sealed class ControlCommands
         if (GetBool(request, "ensure", false))
         {
             result["ensure_ignored"] = true;
-            result["warning"] = "ctl env 保持只读；需要挂载/修复虚拟屏请通过 MCP get_environment{ensure:true}";
+            result["warning"] = "ctl env 保持只读；需要挂载/修复虚拟屏请通过 MCP 调用 ensure_display";
         }
 
         return result;
@@ -205,7 +205,10 @@ internal sealed class ControlCommands
         DisplayInfo? display = _host._control.VirtualDisplay;
         result["display"] = new JsonObject
         {
-            ["enabled"] = display is not null,
+            ["enabled"] = display is not null || _host._control.DisplayReady,
+            ["mode"] = _host._control.DisplayMode,
+            ["state"] = _host._control.DisplayState,
+            ["ready"] = _host._control.DisplayReady,
             ["device"] = display?.DeviceName,
             ["x"] = display?.X,
             ["y"] = display?.Y,
@@ -214,11 +217,22 @@ internal sealed class ControlCommands
         };
 
         var entry = _host._registry.Read();
+        long uptimeMs = Environment.TickCount64;
+
         if (entry is not null)
         {
             result["registry"] = entry.ToJson();
+            result["ready"] = entry.Ready;
+            result["crash_count"] = entry.CrashCount;
+            result["last_error"] = entry.LastError;
+
+            if (DateTimeOffset.TryParse(entry.StartedAt, out DateTimeOffset started))
+            {
+                uptimeMs = Math.Max(0, (long)(DateTimeOffset.UtcNow - started).TotalMilliseconds);
+            }
         }
 
+        result["uptime_ms"] = uptimeMs;
         return result;
     }
 
@@ -236,8 +250,22 @@ internal sealed class ControlCommands
         }
 
         _host._log.Warn(force ? "控制管道请求强制停止" : "控制管道请求停止");
+        InstanceRegistry.MarkStopIntent(Profile.Resolve());
         shutdownRequested = true;
-        return new JsonObject { ["stopping"] = true, ["force"] = force };
+
+        DisplayInfo? display = _host._control.VirtualDisplay;
+
+        return new JsonObject
+        {
+            ["stopping"] = true,
+            ["stopped"] = false,
+            ["force"] = force,
+            ["pid"] = Environment.ProcessId,
+            ["display_mode"] = _host._control.DisplayMode,
+            ["display_state"] = _host._control.DisplayReady ? "ready" : _host._control.DisplayState,
+            ["display_device"] = display?.DeviceName,
+            ["waited_ms"] = 0,
+        };
     }
 
     /// <summary>按字符读取一行并限制长度，避免超长请求在 5s 内把内存撑大。</summary>

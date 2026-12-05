@@ -4,6 +4,7 @@ using VScreenPilot.Infrastructure;
 using VScreenPilot.Server.Infrastructure;
 using static VScreenPilot.Composition.InstanceGuard;
 using VScreenPilot.Ipc;
+using VScreenPilot.Platform.Logging;
 using static VScreenPilot.Cli.ControlOutput;
 
 namespace VScreenPilot.Cli;
@@ -140,7 +141,68 @@ internal static class ControlInvoker
 
         if (response is not null)
         {
-            return PrintControlResponse(response);
+            JsonObject? result = response["result"] as JsonObject;
+
+            if (result is null || response["ok"]?.GetValue<bool>() != true)
+            {
+                return PrintControlResponse(response);
+            }
+
+            if (result["stopped"]?.GetValue<bool>() == true)
+            {
+                return PrintControlResponse(response);
+            }
+
+            int pid = result["pid"]?.GetValue<int>() ?? 0;
+
+            if (pid <= 0)
+            {
+                pid = new InstanceRegistry(profile).ReadRaw()?.Pid ?? 0;
+            }
+
+            // ctl 只返回 stopping；等待进程真正退出必须放在 ctl 调用之外，
+            // 不能用 5s 的 ctl timeout 去等 10s。
+            const int waitMs = 10_000;
+            int waitedMs = 0;
+
+            if (pid > 0 && WaitForProcessExit(pid, waitMs, out waitedMs))
+            {
+                PrintJson(new JsonObject
+                {
+                    ["ok"] = true,
+                    ["stopped"] = true,
+                    ["pid"] = pid,
+                    ["forced"] = false,
+                    ["waited_ms"] = waitedMs,
+                });
+                return 0;
+            }
+
+            if (forceStop && pid > 0 && TryKill(pid, log) &&
+                WaitForProcessExit(pid, 5_000, out int forcedWaitedMs))
+            {
+                PrintJson(new JsonObject
+                {
+                    ["ok"] = true,
+                    ["stopped"] = true,
+                    ["pid"] = pid,
+                    ["forced"] = true,
+                    ["waited_ms"] = waitedMs + forcedWaitedMs,
+                });
+                return 0;
+            }
+
+            PrintJson(new JsonObject
+            {
+                ["ok"] = false,
+                ["stopped"] = false,
+                ["code"] = "E_DAEMON_STOP_TIMEOUT",
+                ["pid"] = pid,
+                ["forced"] = forceStop,
+                ["waited_ms"] = waitMs,
+                ["hint"] = "再次执行 --cli stop --force，或检查 pid 是否仍存活",
+            });
+            return 1;
         }
 
         if (forceStop && TryForceStop(profile, log))
@@ -158,6 +220,54 @@ internal static class ControlInvoker
         return 3;
     }
 
+    private static bool WaitForProcessExit(int pid, int timeoutMs, out int waitedMs)
+    {
+        waitedMs = 0;
+
+        if (pid <= 0)
+        {
+            return true;
+        }
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+        try
+        {
+            using System.Diagnostics.Process process = System.Diagnostics.Process.GetProcessById(pid);
+            bool exited = process.WaitForExit(timeoutMs) || process.HasExited;
+            stopwatch.Stop();
+            waitedMs = (int)Math.Min(int.MaxValue, stopwatch.ElapsedMilliseconds);
+            return exited;
+        }
+        catch (ArgumentException)
+        {
+            // 进程已经不存在。
+            return true;
+        }
+        catch (Exception exception)
+        {
+            stopwatch.Stop();
+            waitedMs = (int)Math.Min(int.MaxValue, stopwatch.ElapsedMilliseconds);
+            LogSink.Debug($"等待 pid={pid} 退出失败: {exception.Message}");
+            return false;
+        }
+    }
+
+    private static bool TryKill(int pid, LogRing log)
+    {
+        try
+        {
+            using System.Diagnostics.Process process = System.Diagnostics.Process.GetProcessById(pid);
+            process.Kill();
+            return true;
+        }
+        catch (Exception exception)
+        {
+            log.Warn($"强制结束 pid={pid} 失败: {exception.Message}");
+            return false;
+        }
+    }
+
     /// <summary>`--cli stop --force`：控制管道不可用时按 registry 的 pid 结束进程。</summary>
     private static bool TryForceStop(string profile, LogRing log)
     {
@@ -168,24 +278,19 @@ internal static class ControlInvoker
             return false;
         }
 
-        try
+        if (!TryKill(owner.Pid, log) || !WaitForProcessExit(owner.Pid, 5_000, out _))
         {
-            using System.Diagnostics.Process process = System.Diagnostics.Process.GetProcessById(owner.Pid);
-            process.Kill();
-            PrintJson(new JsonObject
-            {
-                ["ok"] = true,
-                ["stopped"] = true,
-                ["forced"] = true,
-                ["pid"] = owner.Pid,
-            });
-            return true;
-        }
-        catch (Exception exception)
-        {
-            Console.Error.WriteLine($"强制结束 pid={owner.Pid} 失败: {exception.Message}");
             return false;
         }
+
+        PrintJson(new JsonObject
+        {
+            ["ok"] = true,
+            ["stopped"] = true,
+            ["forced"] = true,
+            ["pid"] = owner.Pid,
+        });
+        return true;
     }
 
     private static void PrintNoInstance() =>

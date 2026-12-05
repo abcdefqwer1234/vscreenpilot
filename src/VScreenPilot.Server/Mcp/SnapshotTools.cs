@@ -47,7 +47,10 @@ internal sealed class SnapshotTools
             OptionalBool(arguments, "include_values", true),
             OptionalBool(arguments, "include_screenshot", false) || annotate,
             scale,
-            annotate));
+            annotate,
+            OptionalBool(arguments, "semantic_only", false),
+            OptionalString(arguments, "root_strategy") ?? "auto",
+            OptionalNullableInt(arguments, "time_budget_ms")));
 
         if (result.Png is null)
         {
@@ -107,6 +110,18 @@ internal sealed class SnapshotTools
         double scale = ParseScale(arguments, x is null);
         string? savePath = OptionalString(arguments, "save_path");
         bool inline = OptionalBool(arguments, "inline", true);
+        int waitForDisplayMs = OptionalInt(arguments, "wait_for_display_ms", 0);
+
+        if (waitForDisplayMs is < 0 or > 15_000)
+        {
+            throw new ToolException(
+                "E_INVALID_ARG",
+                $"wait_for_display_ms 必须在 0..15000（收到 {waitForDisplayMs}）",
+                new JsonObject { ["field"] = "wait_for_display_ms", ["value"] = waitForDisplayMs },
+                retryable: false,
+                hint: "默认 0 快速失败；需要等待自愈时传 1000..15000",
+                stage: "validate");
+        }
 
         // preview 与主图同帧；small 图会多编码一次缩略图，但省掉了第二次截屏。
         CaptureOutput capture = _snapshot.Capture(new CaptureRequest(
@@ -116,7 +131,8 @@ internal sealed class SnapshotTools
             Clip: !string.Equals(
                 OptionalString(arguments, "on_out_of_bounds") ?? "clip",
                 "error",
-                StringComparison.OrdinalIgnoreCase)));
+                StringComparison.OrdinalIgnoreCase),
+            WaitForDisplayMs: waitForDisplayMs));
 
         byte[] png = capture.Png;
         JsonObject meta = VspJson.ToNode(capture.Meta).AsObject();

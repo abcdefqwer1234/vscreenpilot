@@ -65,9 +65,41 @@ internal sealed class ElementResolver
     }
 
     /// <summary>
-    /// 把 element_ref 解析为可执行模式的 UIA 句柄：先按 runtime_id 定位，
-    /// 失败再按指纹唯一重定位；仍失败则 E_ELEMENT_STALE（不猜）。
+    /// 纯语义解析：不要求窗口在虚拟屏上，供 find_element/read_element/read_table 使用。
+    /// 只有后续需要坐标、截图、键盘或剪贴板时才检查 on-display。
     /// </summary>
+    public UiaElementHandle ResolveRead(
+        string reference, out ElementRefEntry entry, out bool refreshed)
+    {
+        entry = Require(reference);
+        EnsureEntryUsable(entry);
+
+        UiaElementHandle? handle = ResolveHandle(entry, out refreshed);
+
+        if (handle is null)
+        {
+            throw new ToolException(
+                "E_ELEMENT_STALE",
+                "控件已销毁或无法唯一定位，请重新 get_ui_tree / find_element",
+                new JsonObject
+                {
+                    ["ref"] = entry.Ref,
+                    ["name"] = entry.Name,
+                    ["automation_id"] = entry.AutomationId,
+                    ["control_type"] = entry.ControlTypeName,
+                });
+        }
+
+        entry.Update(handle.Info, entry.Hwnd);
+
+        if (refreshed)
+        {
+            _host.Log.Info($"element_ref {entry.Ref} 已按指纹重定位");
+        }
+
+        return handle;
+    }
+
     public UiaElementHandle Resolve(
         string reference, DisplayInfo display, out ElementRefEntry entry, out bool refreshed)
     {

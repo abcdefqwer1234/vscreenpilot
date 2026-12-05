@@ -1,0 +1,45 @@
+﻿{
+  "name": "write_clipboard",
+  "title": "Write clipboard",
+  "description": "Replace the clipboard with text. This clears images/files; use read_clipboard first and restore the text yourself when that matters.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "text": { "type": "string" },
+      "restore_previous": {
+        "type": "boolean",
+        "description": "Default false. Save and restore the previous clipboard text after writing."
+      },
+      "allow_non_text": {
+        "type": "boolean",
+        "description": "Default false. Allow overwriting images/files/RTF; those formats cannot be restored."
+      }
+    },
+    "required": ["text"]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "written": { "type": ["boolean", "null"] },
+      "sequence": { "type": ["integer", "null"] },
+      "length": { "type": ["integer", "null"] },
+      "restored": { "type": ["boolean", "null"] },
+      "code": { "type": ["string", "null"] },
+      "message": { "type": ["string", "null"] }
+    },
+    "additionalProperties": true
+  },
+  "readOnly": false,
+  "destructive": false,
+  "timeoutMs": 10000,
+  "policy": {
+    "mutates": true,
+    "lease": "None",
+    "sessionRead": true,
+    "sessionWrite": false,
+    "bypassWriteLock": false,
+    "writeTimeoutMs": 30000
+  }
+}
+

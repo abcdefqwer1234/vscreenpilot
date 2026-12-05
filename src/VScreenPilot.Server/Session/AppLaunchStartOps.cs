@@ -89,6 +89,12 @@ internal sealed class AppLaunchStartOps
             s.AdoptedExisting,
             s.HadRunningInstance,
             s.ExeName.Equals("msedge", StringComparison.OrdinalIgnoreCase));
+
+        // 调试对象默认不随 release/daemon 停止关闭；只有显式 close_on_release=true 才关闭。
+        if (s.RequestedCloseOnRelease != true)
+        {
+            s.CloseOnRelease = false;
+        }
     }
 
     private bool ProbeRunningInstance(string launchPath)

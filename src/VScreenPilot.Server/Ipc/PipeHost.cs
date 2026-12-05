@@ -242,6 +242,13 @@ internal sealed class PipeHost : IDisposable
     private async Task ServeAsync(
         NamedPipeServerStream connection, ClientContext client, CancellationToken cancellationToken)
     {
+        if (string.Equals(client.Name, "toolrpc", StringComparison.OrdinalIgnoreCase))
+        {
+            var toolRpc = new ToolRpcServer(_session, _log, _trace, _readOnly);
+            await toolRpc.ServeAsync(connection, client, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         using var limiter = new MessageLimiter(connection, _messageBudget);
         using var connectionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var server = new McpTransport(new McpTransportOptions

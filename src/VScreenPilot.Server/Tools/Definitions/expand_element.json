@@ -1,0 +1,39 @@
+﻿{
+  "name": "expand_element",
+  "title": "Expand element",
+  "description": "Expand a tree node, combo box, or property row through ExpandCollapsePattern. Unlike invoke_element it never triggers a button default action.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "ref": { "type": "string" }
+    },
+    "required": ["ref"]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "ref": { "type": ["string", "null"] },
+      "action": { "type": ["string", "null"] },
+      "expanded": { "type": ["boolean", "null"] },
+      "pattern": { "type": ["string", "null"] },
+      "source": { "type": ["string", "null"] },
+      "code": { "type": ["string", "null"] },
+      "message": { "type": ["string", "null"] }
+    },
+    "additionalProperties": true
+  },
+  "readOnly": false,
+  "destructive": false,
+  "timeoutMs": 15000,
+  "policy": {
+    "mutates": true,
+    "lease": "None",
+    "sessionRead": true,
+    "sessionWrite": false,
+    "bypassWriteLock": false,
+    "writeTimeoutMs": 30000
+  }
+}
+
+

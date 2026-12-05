@@ -13,6 +13,36 @@ public sealed record EnvironmentView
     [JsonPropertyName("session")] public SessionView Session { get; init; } = new();
     [JsonPropertyName("virtual_display")] public VirtualDisplayView VirtualDisplay { get; init; } = new();
     [JsonPropertyName("virtual_screen")] public VirtualScreenView VirtualScreen { get; init; } = new();
+
+    /// <summary>virtual | physical | auto</summary>
+    [JsonPropertyName("display_mode")] public string DisplayMode { get; init; } = "virtual";
+    [JsonPropertyName("display_state")] public string DisplayState { get; init; } = "absent";
+    [JsonPropertyName("display_ready")] public bool DisplayReady { get; init; }
+    [JsonPropertyName("overall_ready")] public bool OverallReady { get; init; }
+    [JsonPropertyName("isolation")] public string Isolation { get; init; } = "shared_desktop";
+
+    [JsonPropertyName("degraded_reason")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DegradedReason { get; init; }
+
+    /// <summary>当前可操作区域：virtual=当前虚拟屏，physical=SPI_GETWORKAREA。</summary>
+    [JsonPropertyName("work_area")] public VirtualScreenView? WorkArea { get; init; }
+
+    /// <summary>整个桌面并集，仅用于诊断；不要用它做边界校验。</summary>
+    [JsonPropertyName("desktop_bounds")] public VirtualScreenView? DesktopBounds { get; init; }
+
+    [JsonPropertyName("supported_modes")] public IReadOnlyList<string> SupportedModes { get; init; } = [];
+
+    [JsonPropertyName("display_degraded")] public bool DisplayDegraded { get; init; }
+
+    [JsonPropertyName("requested_mode")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ModeView? RequestedMode { get; init; }
+
+    [JsonPropertyName("actual_mode")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ModeView? ActualMode { get; init; }
+
     [JsonPropertyName("primary")] public PrimaryView Primary { get; init; } = new();
     [JsonPropertyName("foreground")] public ForegroundView Foreground { get; init; } = new();
     [JsonPropertyName("cursor")] public CursorView Cursor { get; init; } = new();
@@ -34,6 +64,26 @@ public sealed record DriverView
     [JsonPropertyName("version")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Version { get; init; }
+
+    [JsonPropertyName("pnp_problem_code")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public uint? PnpProblemCode { get; init; }
+
+    [JsonPropertyName("device_present")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? DevicePresent { get; init; }
+
+    [JsonPropertyName("interface_present")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? InterfacePresent { get; init; }
+
+    [JsonPropertyName("faulted")] public bool Faulted { get; init; }
+    [JsonPropertyName("last_io_ms")] public int LastIoMs { get; init; }
+    [JsonPropertyName("last_io_error")] public int LastIoError { get; init; }
+
+    [JsonPropertyName("fault_reason")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FaultReason { get; init; }
 }
 
 public sealed record SessionView
@@ -103,6 +153,18 @@ public sealed record VirtualDisplayView
     [JsonPropertyName("enabled")] public bool Enabled { get; init; }
     [JsonPropertyName("owned")] public bool Owned { get; init; }
 
+    [JsonPropertyName("state")] public string State { get; init; } = "absent";
+    [JsonPropertyName("display_epoch")] public long DisplayEpoch { get; init; }
+    [JsonPropertyName("mode")] public string Mode { get; init; } = "virtual";
+    [JsonPropertyName("recovery_stage")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RecoveryStage { get; init; }
+    [JsonPropertyName("recovery_attempts")] public int RecoveryAttempts { get; init; }
+
+    [JsonPropertyName("last_recovery_error")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LastRecoveryError { get; init; }
+
     [JsonPropertyName("device")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Device { get; init; }
@@ -152,6 +214,10 @@ public sealed record VirtualScreenView
     [JsonPropertyName("height")] public int Height { get; init; }
     [JsonPropertyName("monitors")] public int Monitors { get; init; }
 }
+
+public sealed record ModeView(
+    [property: JsonPropertyName("width")] int Width,
+    [property: JsonPropertyName("height")] int Height);
 
 /// <summary>主屏。找不到主屏时所有字段为 null，序列化为 `{}`（与旧实现一致）。</summary>
 public sealed record PrimaryView
@@ -231,6 +297,7 @@ public sealed record AppView
     [JsonPropertyName("launched_by_us")] public bool LaunchedByUs { get; init; }
     [JsonPropertyName("owned")] public bool Owned { get; init; }
     [JsonPropertyName("close_on_release")] public bool CloseOnRelease { get; init; }
+    [JsonPropertyName("position_guard")] public bool PositionGuard { get; init; }
     [JsonPropertyName("dedicated")] public bool Dedicated { get; init; }
     [JsonPropertyName("detached")] public bool Detached { get; init; }
     [JsonPropertyName("recovered")] public bool Recovered { get; init; }
@@ -238,6 +305,31 @@ public sealed record AppView
     [JsonPropertyName("client_id")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ClientId { get; init; }
+
+    [JsonPropertyName("on_display")] public bool OnDisplay { get; init; }
+    [JsonPropertyName("ownership")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Ownership { get; init; }
+    [JsonPropertyName("close_policy")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ClosePolicy { get; init; }
+    [JsonPropertyName("owner_alive")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? OwnerAlive { get; init; }
+    [JsonPropertyName("windows")] public IReadOnlyList<AppWindowView> Windows { get; init; } = [];
+}
+
+public sealed record AppWindowView
+{
+    [JsonPropertyName("hwnd")] public long Hwnd { get; init; }
+    [JsonPropertyName("title")] public string Title { get; init; } = string.Empty;
+    [JsonPropertyName("class")] public string Class { get; init; } = string.Empty;
+    [JsonPropertyName("is_dialog")] public bool IsDialog { get; init; }
+    [JsonPropertyName("original_bounds")] public BoundsView OriginalBounds { get; init; } = new(0, 0, 0, 0);
+    [JsonPropertyName("current_bounds")] public BoundsView CurrentBounds { get; init; } = new(0, 0, 0, 0);
+    [JsonPropertyName("position_guard")] public bool PositionGuard { get; init; }
+    [JsonPropertyName("on_display")] public bool OnDisplay { get; init; }
+    [JsonPropertyName("alive")] public bool Alive { get; init; }
 }
 
 public sealed record MetricsView

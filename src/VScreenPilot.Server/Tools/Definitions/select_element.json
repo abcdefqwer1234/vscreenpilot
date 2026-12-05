@@ -1,0 +1,43 @@
+﻿{
+  "name": "select_element",
+  "title": "Select element",
+  "description": "Select, focus, or expand an element through SelectionItem/Focus/ExpandCollapse patterns. This is a read-only inspection action: it never invokes a button’s default action, so it is allowed in --read-only sessions.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "ref": { "type": "string" },
+      "pattern": { "type": "string", "enum": ["select", "focus", "expand"] },
+      "allow_destructive": { "type": "boolean" }
+    },
+    "required": ["ref"]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "ref": { "type": ["string", "null"] },
+      "action": { "type": ["string", "null"] },
+      "selected": { "type": ["boolean", "null"] },
+      "focused": { "type": ["boolean", "null"] },
+      "expanded": { "type": ["boolean", "null"] },
+      "pattern": { "type": ["string", "null"] },
+      "source": { "type": ["string", "null"] },
+      "code": { "type": ["string", "null"] },
+      "message": { "type": ["string", "null"] }
+    },
+    "additionalProperties": true
+  },
+  "readOnly": false,
+  "destructive": false,
+  "timeoutMs": 15000,
+  "policy": {
+    "mutates": true,
+    "lease": "None",
+    "sessionRead": true,
+    "sessionWrite": false,
+    "bypassWriteLock": false,
+    "writeTimeoutMs": 30000
+  }
+}
+
+

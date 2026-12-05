@@ -1,3 +1,4 @@
+using VScreenPilot.Apps;
 using VScreenPilot.Server.Infrastructure;
 using VScreenPilot.Services;
 
@@ -36,4 +37,17 @@ internal sealed class SessionExecutionControl : IExecutionControl
 
     public void ExtendLease(string clientId, int durationMs) =>
         _session.Lease.Extend(clientId, durationMs);
+
+    public void TouchOwner(string clientId)
+    {
+        long now = Environment.TickCount64;
+
+        foreach (TrackedApp app in _session.Apps)
+        {
+            if (string.Equals(app.OwnerClientId, clientId, StringComparison.Ordinal))
+            {
+                app.OwnerLastSeen = now;
+            }
+        }
+    }
 }

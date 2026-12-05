@@ -26,7 +26,7 @@ await client.start();
 
 const list = await client.request('tools/list', {});
 const tools = list.result?.tools ?? [];
-check('工具数量为 30', tools.length === 30, String(tools.length));
+check('工具数量为 40', tools.length === 40, String(tools.length));
 
 const names = tools.map((tool) => tool.name);
 const sorted = [...names].sort((a, b) => a.localeCompare(b, 'en'));
@@ -47,6 +47,21 @@ const pressKeys = tools.find((tool) => tool.name === 'press_keys');
 check(
   'press_keys 暴露 allow_system_keys',
   Boolean(pressKeys?.inputSchema?.properties?.allow_system_keys),
+);
+
+const clickRef = tools.find((tool) => tool.name === 'click_ref');
+check(
+  'click_ref 暴露 at/select_only/max_attempts',
+  Boolean(clickRef?.inputSchema?.properties?.at) &&
+    Boolean(clickRef?.inputSchema?.properties?.select_only) &&
+    Boolean(clickRef?.inputSchema?.properties?.max_attempts),
+);
+
+const findElement = tools.find((tool) => tool.name === 'find_element');
+check(
+  'find_element 暴露 freshness/include_values',
+  Boolean(findElement?.inputSchema?.properties?.freshness) &&
+    Boolean(findElement?.inputSchema?.properties?.include_values),
 );
 
 const envResult = await client.call('get_environment', {});

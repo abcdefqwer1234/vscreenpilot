@@ -16,6 +16,17 @@ public enum VddDeviceStatus
     RestartRequired = 6,
     DisabledService = 7,
     NotInstalled = 8,
+    FailedStart = 9,
+}
+
+/// <summary>VDD 的 PnP 事实；doctor/错误 details 共用。</summary>
+public sealed record VddStatusDetail(
+    VddDeviceStatus Status,
+    uint ProblemCode,
+    bool DevicePresent,
+    bool InterfacePresent)
+{
+    public bool IsOk => Status == VddDeviceStatus.Ok;
 }
 
 /// <summary>
@@ -42,9 +53,44 @@ public sealed class VddDevice : IDisposable
     private volatile bool _keepAliveRunning;
     private long _pingCount;
     private int _consecutiveUpdateFailures;
+    private int _faulted;
+    private int _disposed;
+    private long _lastSuccessTicks;
+    private long _lastFailureTicks;
+    private string _faultReason = string.Empty;
+    private int _lastIoMs;
+    private int _lastIoError;
+    private int _cachedVersion = -1;
     internal readonly VddIo Io;
 
     public VddDevice() => Io = new VddIo(this);
+
+    internal IntPtr CurrentHandle
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _handle;
+            }
+        }
+    }
+
+    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+    /// <summary>IOCTL 超时或驱动异常后置位；成功重开/恢复后清除。</summary>
+    public bool IsFaulted => Volatile.Read(ref _faulted) != 0;
+
+    public string FaultReason => Volatile.Read(ref _faultReason);
+
+    public int LastIoMs => Volatile.Read(ref _lastIoMs);
+
+    public int LastIoError => Volatile.Read(ref _lastIoError);
+
+    /// <summary>最后一次 IOCTL 成功的 Environment.TickCount64；watchdog 用它判断心跳是否饥饿。</summary>
+    public long LastSuccessTicks => Interlocked.Read(ref _lastSuccessTicks);
+
+    public int CachedVersion => Volatile.Read(ref _cachedVersion);
 
     public bool IsOpen
     {
@@ -98,7 +144,8 @@ public sealed class VddDevice : IDisposable
 
             if (error == 0)
             {
-                error = Marshal.GetLastWin32Error();
+                // 枚举不到接口时不能返回 0：调用方无法区分“接口不存在”“权限拒绝”“设备 43”。
+                error = 1168; // ERROR_NOT_FOUND
             }
 
             return false;
@@ -185,74 +232,156 @@ public sealed class VddDevice : IDisposable
 
         _handle = handle;
         Interlocked.Exchange(ref _consecutiveUpdateFailures, 0);
+        Interlocked.Exchange(ref _faulted, 0);
+        Interlocked.Exchange(ref _disposed, 0);
+        _faultReason = string.Empty;
+        Volatile.Write(ref _cachedVersion, -1);
         error = 0;
         return true;
     }
 
-    public static VddDeviceStatus QueryStatus()
+    public static VddDeviceStatus QueryStatus() => QueryStatusDetail().Status;
+
+    /// <summary>
+    /// 读取 VDD 的 PnP 事实：设备是否存在、问题码、控制接口是否存在。
+    /// 不打开控制句柄，也不会触发 IOCTL。
+    /// </summary>
+    public static VddStatusDetail QueryStatusDetail()
     {
         Guid classGuid = DisplayClassGuid;
         IntPtr deviceInfoSet = Win32.SetupDiGetClassDevsW(
             ref classGuid, null, IntPtr.Zero, Win32.DigcfPresent);
 
+        bool devicePresent = false;
+        uint problemCode = 0;
+        VddDeviceStatus status = VddDeviceStatus.NotInstalled;
+
+        if (deviceInfoSet != Win32.InvalidHandleValue)
+        {
+            try
+            {
+                var devInfo = new Win32.SP_DEVINFO_DATA
+                {
+                    cbSize = Marshal.SizeOf<Win32.SP_DEVINFO_DATA>(),
+                };
+
+                for (uint index = 0; Win32.SetupDiEnumDeviceInfo(deviceInfoSet, index, ref devInfo); index++)
+                {
+                    if (!VddIo.MatchesHardwareId(deviceInfoSet, ref devInfo))
+                    {
+                        continue;
+                    }
+
+                    devicePresent = true;
+
+                    if (Win32.CM_Get_DevNode_Status(out uint devStatus, out uint problem, devInfo.DevInst, 0) != 0)
+                    {
+                        status = VddDeviceStatus.NotInstalled;
+                        break;
+                    }
+
+                    if ((devStatus & (Win32.DnDriverLoaded | Win32.DnStarted)) ==
+                        (Win32.DnDriverLoaded | Win32.DnStarted))
+                    {
+                        status = VddDeviceStatus.Ok;
+                        break;
+                    }
+
+                    if ((devStatus & Win32.DnHasProblem) == 0)
+                    {
+                        status = VddDeviceStatus.Unknown;
+                        break;
+                    }
+
+                    problemCode = problem;
+                    status = problem switch
+                    {
+                        Win32.CmProbNeedRestart => VddDeviceStatus.RestartRequired,
+                        Win32.CmProbDisabled or Win32.CmProbHardwareDisabled => VddDeviceStatus.Disabled,
+                        Win32.CmProbDisabledService => VddDeviceStatus.DisabledService,
+                        Win32.CmProbFailedStart => VddDeviceStatus.FailedStart,
+                        Win32.CmProbFailedPostStart => VddDeviceStatus.DriverError,
+                        _ => VddDeviceStatus.UnknownProblem,
+                    };
+                    break;
+                }
+            }
+            finally
+            {
+                Win32.SetupDiDestroyDeviceInfoList(deviceInfoSet);
+            }
+        }
+
+        return new VddStatusDetail(status, problemCode, devicePresent, ProbeInterfacePresent());
+    }
+
+    /// <summary>枚举控制接口是否存在；区分“设备在但接口没起来”和“设备 43”。</summary>
+    public static bool ProbeInterfacePresent()
+    {
+        Guid adapterGuid = AdapterInterfaceGuid;
+        IntPtr deviceInfoSet = Win32.SetupDiGetClassDevsW(
+            ref adapterGuid, null, IntPtr.Zero,
+            Win32.DigcfPresent | Win32.DigcfDeviceInterface);
+
         if (deviceInfoSet == Win32.InvalidHandleValue)
         {
-            return VddDeviceStatus.NotInstalled;
+            return false;
         }
 
         try
         {
-            var devInfo = new Win32.SP_DEVINFO_DATA
+            var interfaceData = new Win32.SP_DEVICE_INTERFACE_DATA
             {
-                cbSize = Marshal.SizeOf<Win32.SP_DEVINFO_DATA>(),
+                cbSize = Marshal.SizeOf<Win32.SP_DEVICE_INTERFACE_DATA>(),
             };
 
-            for (uint index = 0; Win32.SetupDiEnumDeviceInfo(deviceInfoSet, index, ref devInfo); index++)
-            {
-                if (!VddIo.MatchesHardwareId(deviceInfoSet, ref devInfo))
-                {
-                    continue;
-                }
-
-                if (Win32.CM_Get_DevNode_Status(out uint status, out uint problem, devInfo.DevInst, 0) != 0)
-                {
-                    return VddDeviceStatus.NotInstalled;
-                }
-
-                if ((status & (Win32.DnDriverLoaded | Win32.DnStarted)) ==
-                    (Win32.DnDriverLoaded | Win32.DnStarted))
-                {
-                    return VddDeviceStatus.Ok;
-                }
-
-                if ((status & Win32.DnHasProblem) == 0)
-                {
-                    return VddDeviceStatus.Unknown;
-                }
-
-                return problem switch
-                {
-                    Win32.CmProbNeedRestart => VddDeviceStatus.RestartRequired,
-                    Win32.CmProbDisabled or Win32.CmProbHardwareDisabled => VddDeviceStatus.Disabled,
-                    Win32.CmProbDisabledService => VddDeviceStatus.DisabledService,
-                    Win32.CmProbFailedPostStart => VddDeviceStatus.DriverError,
-                    _ => VddDeviceStatus.UnknownProblem,
-                };
-            }
+            return Win32.SetupDiEnumDeviceInterfaces(
+                deviceInfoSet, IntPtr.Zero, ref adapterGuid, 0, ref interfaceData);
         }
         finally
         {
             Win32.SetupDiDestroyDeviceInfoList(deviceInfoSet);
         }
+    }
 
-        return VddDeviceStatus.NotInstalled;
+    internal void NoteIoSuccess(long elapsedMs)
+    {
+        Volatile.Write(ref _lastIoMs, (int)Math.Min(int.MaxValue, Math.Max(0, elapsedMs)));
+        Volatile.Write(ref _lastIoError, 0);
+        Interlocked.Exchange(ref _lastSuccessTicks, Environment.TickCount64);
+        Interlocked.Exchange(ref _consecutiveUpdateFailures, 0);
+
+        if (Interlocked.Exchange(ref _faulted, 0) != 0)
+        {
+            _faultReason = string.Empty;
+        }
+    }
+
+    internal void NoteIoFailure(long elapsedMs, int error, bool timedOut, string reason)
+    {
+        Volatile.Write(ref _lastIoMs, (int)Math.Min(int.MaxValue, Math.Max(0, elapsedMs)));
+        Volatile.Write(ref _lastIoError, error);
+        Interlocked.Exchange(ref _lastFailureTicks, Environment.TickCount64);
+        LastError = error;
+
+        if (timedOut)
+        {
+            _faultReason = reason;
+            Interlocked.Exchange(ref _faulted, 1);
+        }
     }
 
     public int GetVersion()
     {
-        return Io.IoControl(IoctlVersion, ReadOnlySpan<byte>.Empty, hasOutput: true, 1000, out int value)
-            ? value
-            : -1;
+        bool ok = Io.IoControl(IoctlVersion, ReadOnlySpan<byte>.Empty, hasOutput: true, 1000, out int value);
+
+        if (ok)
+        {
+            Volatile.Write(ref _cachedVersion, value);
+            return value;
+        }
+
+        return -1;
     }
 
     public int AddDisplay(int timeoutMs = 5000)
@@ -294,6 +423,12 @@ public sealed class VddDevice : IDisposable
     /// <summary>心跳。必须约每 100ms 调用一次。</summary>
     public void Update()
     {
+        if (IsFaulted)
+        {
+            // 驱动已经判定故障：不要继续发起 IOCTL，否则每次超时都会新增一个后台收尾线程。
+            return;
+        }
+
         bool ok = Io.IoControl(IoctlUpdate, ReadOnlySpan<byte>.Empty, hasOutput: false, 200, out _);
 
         if (ok)
@@ -309,8 +444,27 @@ public sealed class VddDevice : IDisposable
     /// <summary>心跳连续失败次数；用于让会话层决定是否重新打开设备。</summary>
     public int ConsecutiveUpdateFailures => Volatile.Read(ref _consecutiveUpdateFailures);
 
-    /// <summary>连续失败约 2 秒（20 次）时建议重开句柄。</summary>
-    public bool NeedsReopen => ConsecutiveUpdateFailures >= 20;
+    /// <summary>距离最后一次成功 IOCTL 的毫秒数；watchdog 用它判断心跳是否饥饿。</summary>
+    public long HeartbeatAgeMs
+    {
+        get
+        {
+            if (!IsOpen)
+            {
+                return 0;
+            }
+
+            long last = LastSuccessTicks;
+            return last <= 0 ? long.MaxValue : Math.Max(0, Environment.TickCount64 - last);
+        }
+    }
+
+    /// <summary>
+    /// 驱动异常或心跳超过 2 秒没有成功时建议重开句柄。
+    /// 不再依赖“连续 20 次失败”：IOCTL 卡住时失败计数根本不会增加。
+    /// </summary>
+    public bool NeedsReopen =>
+        IsFaulted || ConsecutiveUpdateFailures >= 20 || (IsOpen && HeartbeatAgeMs >= 2_000);
 
     public void StartKeepAlive()
     {
@@ -324,13 +478,13 @@ public sealed class VddDevice : IDisposable
         {
             while (_keepAliveRunning)
             {
-                if (IsOpen)
+                if (IsOpen && !IsFaulted)
                 {
                     Update();
                     Interlocked.Increment(ref _pingCount);
                 }
 
-                Thread.Sleep(100);
+                Thread.Sleep(IsFaulted ? 500 : 100);
             }
         })
         {
@@ -349,20 +503,27 @@ public sealed class VddDevice : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
         StopKeepAlive();
 
-        // 与 IoControl 用同一把 _ioGate：否则可能在 IOCTL 进行中关闭设备句柄。
-        lock (_ioGate)
-        {
-            lock (_gate)
-            {
-                if (_handle != IntPtr.Zero && _handle != Win32.InvalidHandleValue)
-                {
-                    Win32.CloseHandle(_handle);
-                }
+        // 关闭句柄会让未完成的 IO 以 ERROR_OPERATION_ABORTED 结束；后台收尾线程
+        // 会在那之后释放 OVERLAPPED/缓冲区。这里绝不能等 _ioGate：
+        // 驱动异常时等待锁会让 stop/退出再次无界阻塞。
+        IntPtr handle;
 
-                _handle = IntPtr.Zero;
-            }
+        lock (_gate)
+        {
+            handle = _handle;
+            _handle = IntPtr.Zero;
+        }
+
+        if (handle != IntPtr.Zero && handle != Win32.InvalidHandleValue)
+        {
+            Win32.CloseHandle(handle);
         }
 
         Interlocked.Exchange(ref _consecutiveUpdateFailures, 0);

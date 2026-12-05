@@ -71,8 +71,32 @@ internal sealed class SessionElementOps
         _host._elements.SetElementValue(
             reference, value, allowKeyboard, mode, allowDestructive, strictVerify);
 
-    public ElementTextView GetElementText(string reference, int maxChars) =>
-        _host._elements.GetElementText(reference, maxChars);
+    public ElementTextView GetElementText(string reference, int maxChars, bool allowClipboard = false) =>
+        _host._elements.GetElementText(reference, maxChars, allowClipboard);
+
+    public ReadElementView ReadElement(ReadElementQuery query) =>
+        _host._elements.ReadElement(query);
+
+    public RefreshElementView RefreshElement(string reference) =>
+        _host._elements.RefreshElement(reference);
+
+    public PropertyGridView ReadPropertyGrid(PropertyGridQuery query) =>
+        _host._elements.ReadPropertyGrid(query);
+
+    public CopyTextView CopyText(CopyTextQuery query) =>
+        _host._elements.CopyText(query);
+
+    public SemanticActionView SelectElement(string reference, string pattern, bool allowDestructive) =>
+        _host._elements.SelectElement(reference, pattern, allowDestructive);
+
+    public SemanticActionView ExpandElement(string reference) =>
+        _host._elements.ExpandElement(reference);
+
+    public EnsureOnDisplayView EnsureOnDisplay(
+        string? reference, long? hwnd, int? pid, bool move, bool guard,
+        string? mode = null, int guardTtlMs = 0) =>
+        _host._elements.EnsureOnDisplay(
+            reference, hwnd, pid, move, guard, mode, guardTtlMs);
 
     public TabActionView SelectTab(string name, string nameMatch, int index, int? pid) =>
         _host._elements.SelectTab(name, nameMatch, index, pid);

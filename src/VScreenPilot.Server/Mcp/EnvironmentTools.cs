@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using VScreenPilot.Ipc;
 using VScreenPilot.Json;
 using VScreenPilot.Services;
 using VScreenPilot.Session;
@@ -23,7 +24,49 @@ internal sealed class EnvironmentTools
 
     public ToolResponse GetEnvironment(JsonElement arguments)
     {
-        EnvironmentView environment = _environment.Get(OptionalBool(arguments, "ensure", false));
+        bool ensure = OptionalBool(arguments, "ensure", false);
+        EnvironmentView environment = _environment.Get(ensure);
+        JsonObject data = VspJson.ToNode(environment).AsObject();
+        data["client_id"] = _client?.Id ?? "c0";
+        data["screen_lease"] = _environment.DescribeLease();
+
+        if (ensure)
+        {
+            data["ensure_ignored"] = true;
+            data["warning"] = "get_environment 是只读工具；需要挂载/修复显示请调用 ensure_display";
+        }
+
+        if (BrokerRouter.TryQueryEnvironment(out JsonObject? brokerEnvironment) &&
+            brokerEnvironment is not null)
+        {
+            if (brokerEnvironment["apps"] is JsonNode apps)
+            {
+                data["apps"] = apps.DeepClone();
+            }
+
+            if (brokerEnvironment["foreground"] is JsonNode foreground &&
+                foreground is JsonObject foregroundObject &&
+                foregroundObject.Count > 0)
+            {
+                data["foreground"] = foreground.DeepClone();
+            }
+
+            if (brokerEnvironment["focused_element"] is JsonNode focused)
+            {
+                data["focused_element"] = focused.DeepClone();
+            }
+
+            data["via_broker"] = true;
+        }
+
+        return ToolResponse.Text(data);
+    }
+
+    /// <summary>显式挂载/修复显示；写工具，不在只读 get_environment 里隐式执行。</summary>
+    public ToolResponse EnsureDisplay(JsonElement arguments)
+    {
+        _ = arguments;
+        EnvironmentView environment = _environment.EnsureDisplay();
         JsonObject data = VspJson.ToNode(environment).AsObject();
         data["client_id"] = _client?.Id ?? "c0";
         data["screen_lease"] = _environment.DescribeLease();
@@ -41,6 +84,7 @@ internal sealed class EnvironmentTools
             KeepDisplay = keepDisplay,
             OnDirty = onDirty,
             AllowDataLoss = allowDataLoss,
+            ClosePolicy = OptionalString(arguments, "close_policy"),
         });
         JsonObject data = VspJson.ToNode(report).AsObject();
         data["client_id"] = clientId;
@@ -71,6 +115,7 @@ internal sealed class EnvironmentTools
             Scope = OptionalString(arguments, "scope") ?? "all",
             IncludeOffscreen = OptionalBool(arguments, "include_offscreen", true),
             TitleContains = OptionalString(arguments, "title_contains"),
+            IncludeTitles = OptionalBool(arguments, "include_titles", false),
             Limit = OptionalInt(arguments, "limit", 200),
         }));
 

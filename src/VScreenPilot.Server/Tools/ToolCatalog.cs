@@ -5,7 +5,7 @@ using VScreenPilot.Server.Infrastructure;
 
 namespace VScreenPilot.Tools;
 
-/// <summary>从 Tools/Definitions/*.json 加载 25 个工具定义，并校验 handler 覆盖。</summary>
+/// <summary>从 Tools/Definitions/*.json 加载 40 个工具定义，并校验 handler 覆盖。</summary>
 internal static class ToolCatalog
 {
     private const string DefinitionResourceMarker = ".Tools.Definitions.";
@@ -23,6 +23,30 @@ internal static class ToolCatalog
 
         EnsureAllHandlersCovered(tools, handlers);
         return tools;
+    }
+
+    /// <summary>
+    /// 只加载 schema，供 MCP 前端在 daemon 不可用时仍能返回完整 tools/list。
+    /// handler 永远不会被调用。
+    /// </summary>
+    public static ToolRegistry LoadSchemas()
+    {
+        Assembly assembly = typeof(ToolCatalog).Assembly;
+        var handlers = new Dictionary<string, Func<JsonElement, ToolResponse>>(StringComparer.Ordinal);
+
+        foreach (string resource in EnumerateDefinitions(assembly))
+        {
+            using Stream stream = assembly.GetManifestResourceStream(resource)
+                ?? throw new InvalidOperationException($"缺少工具定义资源: {resource}");
+            JsonNode node = JsonNode.Parse(stream)
+                ?? throw new InvalidOperationException($"工具定义无法解析: {resource}");
+            string name = node["name"]?.GetValue<string>()
+                ?? throw new InvalidOperationException($"工具定义缺少 name: {resource}");
+            handlers[name] = _ => throw new InvalidOperationException(
+                $"前端 schema 的 handler 不应被执行: {name}");
+        }
+
+        return Build(handlers);
     }
 
     private static IEnumerable<string> EnumerateDefinitions(Assembly assembly) =>

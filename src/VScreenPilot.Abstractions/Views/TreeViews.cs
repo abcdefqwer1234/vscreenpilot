@@ -27,7 +27,13 @@ public sealed record FindElementItemView(
     long? Hwnd = null,
     [property: JsonPropertyName("outside_snapshot")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    bool? OutsideSnapshot = null);
+    bool? OutsideSnapshot = null,
+    [property: JsonPropertyName("source")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Source = null,
+    [property: JsonPropertyName("readable")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? Readable = null);
 
 /// <summary>find_element 结果的来源窗口汇总。</summary>
 public sealed record FindSourceView(
@@ -60,7 +66,16 @@ public sealed record FindElementsView(
     bool? OutsideSnapshot = null,
     [property: JsonPropertyName("sources")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyList<FindSourceView>? Sources = null);
+    IReadOnlyList<FindSourceView>? Sources = null,
+    [property: JsonPropertyName("stable")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? Stable = null,
+    [property: JsonPropertyName("warnings")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? Warnings = null,
+    [property: JsonPropertyName("snapshot_generation")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    long? SnapshotGeneration = null);
 
 /// <summary>`find_element` 的单元素输出视图。</summary>
 public sealed record FindElementView(
@@ -105,7 +120,22 @@ public sealed record FindElementView(
     string? Scope = null,
     [property: JsonPropertyName("sources")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyList<FindSourceView>? Sources = null);
+    IReadOnlyList<FindSourceView>? Sources = null,
+    [property: JsonPropertyName("source")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Source = null,
+    [property: JsonPropertyName("readable")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? Readable = null,
+    [property: JsonPropertyName("stable")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? Stable = null,
+    [property: JsonPropertyName("warnings")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? Warnings = null,
+    [property: JsonPropertyName("snapshot_generation")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    long? SnapshotGeneration = null);
 
 public sealed record TreeWindowView(
     [property: JsonPropertyName("hwnd")] long Hwnd,
@@ -150,4 +180,13 @@ public sealed record UiTreeView(
     string? Text,
     [property: JsonPropertyName("window")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    TreeWindowView? Window);
+    TreeWindowView? Window,
+    [property: JsonPropertyName("next_cursor")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? NextCursor = null,
+    [property: JsonPropertyName("root_reason")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? RootReason = null,
+    [property: JsonPropertyName("truncated_at_ref")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? TruncatedAtRef = null);

@@ -1,44 +1,69 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using VScreenPilot.Platform.Interop;
 
 namespace VScreenPilot.Platform.Displays;
 
-/// <summary>VDD 的 IOCTL 与设备枚举细节；从 VddDevice 拆出。</summary>
+/// <summary>
+/// VDD 的 IOCTL 细节。所有等待都必须有界：超时后调用方立即返回，
+/// OVERLAPPED 与缓冲区交给后台收尾线程，等驱动真正完成（或句柄关闭）后才释放。
+/// </summary>
 internal sealed class VddIo
 {
+    private const int ErrorIoPending = 997;
+    private const int ErrorOperationAborted = 995;
+    private const int ErrorInvalidHandle = 6;
+    private const int ErrorWaitTimeout = 258;
+    private const int ErrorIoIncomplete = 996;
+    private const int ErrorTimeout = 1460;
+
     private readonly VddDevice _host;
+    private int _pendingReapers;
 
     public VddIo(VddDevice host) => _host = host;
 
+    /// <summary>尚未完成的后台收尾数量；仅用于诊断/测试。</summary>
+    public int PendingReapers => Volatile.Read(ref _pendingReapers);
+
     internal bool IoControl(uint code, ReadOnlySpan<byte> input, bool hasOutput, int timeoutMs, out int output)
     {
-        // 驱动对并发 IOCTL 的容忍度有限：ADD/REMOVE 与心跳必须串行化。
-        // 心跳线程在 ADD/REMOVE 期间会短暂等待；此时没有已挂载的屏需要保活。
-        lock (_host._ioGate)
+        output = -1;
+        int gateTimeout = Math.Clamp(timeoutMs, 50, 30_000) + 100;
+
+        if (!Monitor.TryEnter(_host._ioGate, gateTimeout))
         {
-            return IoControlCore(code, input, hasOutput, timeoutMs, out output);
+            // 前一个 IOCTL 正在有界等待；这里不能无限排队。
+            _host.NoteIoFailure(gateTimeout, ErrorWaitTimeout, timedOut: true, reason: "io_gate_timeout");
+            return false;
+        }
+
+        try
+        {
+            return IoControlCore(code, input, hasOutput, Math.Clamp(timeoutMs, 1, 30_000), out output);
+        }
+        finally
+        {
+            Monitor.Exit(_host._ioGate);
         }
     }
 
-    internal bool IoControlCore(uint code, ReadOnlySpan<byte> input, bool hasOutput, int timeoutMs, out int output)
+    private bool IoControlCore(uint code, ReadOnlySpan<byte> input, bool hasOutput, int timeoutMs, out int output)
     {
         output = -1;
+        IntPtr handle = _host.CurrentHandle;
 
-        IntPtr handle;
-        lock (_host._gate)
+        if (handle == IntPtr.Zero || handle == Win32.InvalidHandleValue)
         {
-            handle = _host._handle;
-            if (handle == IntPtr.Zero || handle == Win32.InvalidHandleValue)
-            {
-                return false;
-            }
+            return false;
         }
 
         IntPtr inputBuffer = Marshal.AllocHGlobal(32);
-        IntPtr outputBuffer = Marshal.AllocHGlobal(4);
-        var overlapped = new Win32.OVERLAPPED();
+        IntPtr outputBuffer = hasOutput ? Marshal.AllocHGlobal(4) : IntPtr.Zero;
+        IntPtr overlappedPtr = Marshal.AllocHGlobal(Marshal.SizeOf<Win32.OVERLAPPED>());
+        IntPtr hEvent = IntPtr.Zero;
+        bool handedOff = false;
 
         try
         {
@@ -52,55 +77,156 @@ internal sealed class VddIo
                 Marshal.WriteByte(inputBuffer, i, input[i]);
             }
 
-            overlapped.hEvent = Win32.CreateEventW(IntPtr.Zero, false, false, null);
-            if (overlapped.hEvent == IntPtr.Zero)
+            if (hasOutput)
+            {
+                Marshal.WriteInt32(outputBuffer, 0);
+            }
+
+            hEvent = Win32.CreateEventW(IntPtr.Zero, false, false, null);
+
+            if (hEvent == IntPtr.Zero)
             {
                 return false;
             }
 
-            // 按参考实现：忽略 DeviceIoControl 的同步返回值，统一等待 OVERLAPPED。
-            Win32.DeviceIoControl(
+            var overlapped = new Win32.OVERLAPPED { hEvent = hEvent };
+            Marshal.StructureToPtr(overlapped, overlappedPtr, false);
+
+            bool issued = Win32.DeviceIoControlPtr(
                 handle, code,
                 inputBuffer, 32,
                 outputBuffer, hasOutput ? 4 : 0,
-                IntPtr.Zero, ref overlapped);
+                IntPtr.Zero, overlappedPtr);
 
-            bool success = Win32.GetOverlappedResultEx(
-                handle, ref overlapped, out _, (uint)timeoutMs, false);
-
-            if (!success)
+            if (!issued)
             {
-                _host.LastError = Marshal.GetLastWin32Error();
-                // 超时/错误时内核可能仍在写这块内存，必须取消后等它真正完成。
-                // 注意：这里不能改成“超时就直接返回/释放”——OVERLAPPED 与两个缓冲区
-                // 都在当前栈帧上，提前返回会让驱动写已释放/已复用的内存。
-                // 真要给等待设上限，必须把 OVERLAPPED 移到非托管堆并交给后台线程收尾。
-                Win32.CancelIoEx(handle, ref overlapped);
-                Win32.GetOverlappedResult(handle, ref overlapped, out _, true);
+                int issueError = Marshal.GetLastWin32Error();
+
+                if (issueError != ErrorIoPending)
+                {
+                    // 同步失败：IO 已经结束，可以安全释放。
+                    _host.NoteIoFailure(0, issueError, timedOut: false, reason: "ioctl_sync_failure");
+                    return false;
+                }
+            }
+
+            var stopwatch = Stopwatch.StartNew();
+            bool success = Win32.GetOverlappedResultExPtr(
+                handle, overlappedPtr, out _, (uint)timeoutMs, false);
+            stopwatch.Stop();
+
+            int lastError = Marshal.GetLastWin32Error();
+
+            if (success)
+            {
+                if (hasOutput)
+                {
+                    output = Marshal.ReadInt32(outputBuffer);
+                }
+
+                _host.NoteIoSuccess(stopwatch.ElapsedMilliseconds);
+                return true;
+            }
+
+            bool timedOut = lastError is ErrorWaitTimeout or ErrorIoIncomplete or ErrorTimeout;
+
+            if (!timedOut)
+            {
+                // 非超时错误表示 IO 已真正完成（只是失败），缓冲区可以释放。
+                _host.NoteIoFailure(stopwatch.ElapsedMilliseconds, lastError, timedOut: false, reason: "ioctl_error");
                 return false;
             }
 
-            if (hasOutput)
-            {
-                output = Marshal.ReadInt32(outputBuffer);
-            }
-
-            return true;
+            // 超时：先取消，再把 OVERLAPPED/缓冲区交给后台收尾。
+            // 绝不能在这里等待 GetOverlappedResult(..., true)，也不能立即释放内存：
+            // 驱动可能仍在写这块缓冲区。
+            Win32.CancelIoExPtr(handle, overlappedPtr);
+            _host.NoteIoFailure(
+                stopwatch.ElapsedMilliseconds, lastError, timedOut: true, reason: "ioctl_timeout");
+            handedOff = true;
+            QueueReaper(handle, overlappedPtr, inputBuffer, outputBuffer, hEvent, hasOutput);
+            return false;
         }
-        catch (Exception ex) when (ex is Win32Exception or DllNotFoundException or EntryPointNotFoundException)
+        catch (Exception ex) when (
+            ex is Win32Exception or DllNotFoundException or EntryPointNotFoundException)
         {
             return false;
         }
         finally
         {
-            if (overlapped.hEvent != IntPtr.Zero)
+            if (!handedOff)
             {
-                Win32.CloseHandle(overlapped.hEvent);
-            }
+                if (hEvent != IntPtr.Zero)
+                {
+                    Win32.CloseHandle(hEvent);
+                }
 
-            Marshal.FreeHGlobal(inputBuffer);
-            Marshal.FreeHGlobal(outputBuffer);
+                Marshal.FreeHGlobal(inputBuffer);
+
+                if (outputBuffer != IntPtr.Zero)
+                {
+                    Marshal.FreeHGlobal(outputBuffer);
+                }
+
+                Marshal.FreeHGlobal(overlappedPtr);
+            }
         }
+    }
+
+    private void QueueReaper(
+        IntPtr handle, IntPtr overlappedPtr, IntPtr inputBuffer,
+        IntPtr outputBuffer, IntPtr hEvent, bool hasOutput)
+    {
+        Interlocked.Increment(ref _pendingReapers);
+
+        ThreadPool.QueueUserWorkItem(state =>
+        {
+            try
+            {
+                // 后台收尾允许等待：调用方已经返回，这里只负责在驱动完成
+                // 或句柄关闭后释放非托管内存。按 5 秒切片，句柄关闭后立即退出。
+                while (true)
+                {
+                    if (Win32.GetOverlappedResultExPtr(handle, overlappedPtr, out _, 5_000, false))
+                    {
+                        break;
+                    }
+
+                    int error = Marshal.GetLastWin32Error();
+
+                    if (error is ErrorOperationAborted or ErrorInvalidHandle or 1168 /* ERROR_NOT_FOUND */)
+                    {
+                        break;
+                    }
+
+                    if (_host.IsDisposed)
+                    {
+                        break;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // 收尾失败不能影响进程；最多泄漏一块非托管缓冲区，进程退出时由 OS 回收。
+            }
+            finally
+            {
+                if (hEvent != IntPtr.Zero)
+                {
+                    Win32.CloseHandle(hEvent);
+                }
+
+                Marshal.FreeHGlobal(inputBuffer);
+
+                if (outputBuffer != IntPtr.Zero)
+                {
+                    Marshal.FreeHGlobal(outputBuffer);
+                }
+
+                Marshal.FreeHGlobal(overlappedPtr);
+                Interlocked.Decrement(ref _pendingReapers);
+            }
+        });
     }
 
     internal static bool MatchesHardwareId(IntPtr deviceInfoSet, ref Win32.SP_DEVINFO_DATA devInfo)
