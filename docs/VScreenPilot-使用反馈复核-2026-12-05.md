@@ -162,7 +162,7 @@ CCW 的“属性”面板结构：`PropertyGrid` 是一个 `Table`，每个属�
 | 同 daemon 连续挂载/卸载 | **6 次通过，第 7 次前 WUDF host 崩溃** | 100% DPI 下 cycle 0–5 全部 ensure/launch/capture/tree/release 成功；cycle 5 后 PnP `Error`（43）；日志 `error=1291` |
 | 43 恢复后冷启动 | **通过** | 43 时 `ensure_display` 630ms 返回 `E_VDD_DEVICE`（不挂起）；`--recover-display` 恢复 `OK` 后冷启动通过 |
 | `capture_screen` 丢屏快速失败 | **通过（Debug 可控注入）** | `wait_for_display_ms=0` 11ms 返回 `E_DISPLAY_LOST`；`wait=1000` 5ms；删除测试标记后截图恢复，PnP `OK` |
-| CCW 12 行 Custom 属性网格 | **未完成** | Add Device 对话框已可通过 UIA 选择设备、`Alt+S` 触发“选择”、点击 `AddToProjectButton` 并关闭；项目文件夹生成，但 CCW 主项目树/属性网格未在释放前返回，12 行仍未验证 |
+| CCW 12 行 Custom 属性网格 | **未完成** | Add Device 对话框可通过 UIA 选择设备、`Alt+S` 触发“选择”、点击 `AddToProjectButton`；`EmptyPvcProject` 模板可读取并打开，但只显示工具箱分类（设备/项目/Motor Starters/安全/图形终端），无设备/画面；项目树仍只有 `PV800_App1*`，12 行未验证 |
 
 ### 5.2 2026-12-06 产品化补充（本机，允许临时改缩放）
 
@@ -183,7 +183,7 @@ CCW 的“属性”面板结构：`PropertyGrid` 是一个 `Table`，每个属�
 | 连续 10 次挂载/卸载无 43 | 100% DPI 下同 daemon 连续 6 次通过；第 7 次前 WUDF host 崩溃（error=1291）→ 43；本机驱动/环境边界 |
 | 本机 VDD 当前状态 | 43 后 `--recover-display` 已恢复为 `OK`；当前 DPI 已恢复 175% |
 | CCW 安装器全流程重装 | 只验证了启动、读树、点击取消，未完成语言/许可/路径/组件选择，避免改动已安装 CCW |
-| CCW 12 行 Custom 属性网格 | Add Device 对话框已可通过 UIA 选择设备、`Alt+S` 触发“选择”、点击 `AddToProjectButton` 并关闭；项目文件夹生成，但主项目树/属性网格未在释放前返回，12 行仍未验证 |
+| CCW 12 行 Custom 属性网格 | Add Device 对话框可通过 UIA 选择设备、`Alt+S` 触发“选择”、点击 `AddToProjectButton`；`EmptyPvcProject` 模板可读取并打开，但只显示工具箱分类，无设备/画面；项目树仍只有 `PV800_App1*`，12 行未验证 |
 | Windows 11 打包版 Notepad `place=true`（混合 DPI + VDD） | 175% + VDD 仍返回 `E_TARGET_OFFSCREEN`；100% 通过。已验证 `place=false` + `ensure_on_display(mode=move)` 可归位到 VDD（`on_display=true`、`moved=true`） |
 | VS-015 坐标偏移根因 | DPI 矩阵已验证“UIA bounds → 输入点击”在 100%～200% 均命中；剩余风险是自绘控件/列分隔线，已用 `at=label/value` 与 `click_ref` 兜底 |
 | `read_property_grid` 跨视口取值 | `reveal=auto` 已能滚动到 `row_start` 并逐视口 reveal；遮挡行可能 `row_select_reveal_partial`（auto120 102/120），非滚动网格仍返回 `reveal_limited`；500 行标签用 `reveal=never` 约 22s |
