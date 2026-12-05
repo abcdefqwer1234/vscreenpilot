@@ -12,7 +12,7 @@
 - `capture_screen` 新增 `wait_for_display_ms`（默认 0）：已有显示丢失时快速返回 `E_DISPLAY_LOST`；正数最多等待自愈。
 - Debug 构建新增 `VSP_TEST_MODE=1` + `vsp-test-display-lost.flag` 可控丢屏注入，用于验证 `capture_screen` 快速失败；Release 构建不编译该钩子。
 - `read_property_grid` 新增 `reveal=auto|never`：auto 逐行选中读取值，never 完全不注入输入；`read_table(mode=label_value)` 固定 never。
-- `read_property_grid` 新增 UIA `ScrollPattern` 自动滚动：请求页超出已实现行时从顶部逐页累计（500 行靶标通过），返回 `row_select_autoscroll_pages`；达到上限返回 `row_select_autoscroll_incomplete`。
+- `read_property_grid` 新增 UIA `ScrollPattern` 自动滚动：请求页超出已实现行时从顶部逐页累计（500 行 `reveal=never` 通过），返回 `row_select_autoscroll_pages`；达到上限返回 `row_select_autoscroll_incomplete`。`reveal=auto` 只对当前可视区（约 20 行）做行选中，超出返回 `row_select_reveal_limited`，避免跨视口复用编辑框产生错值。
 - 新增 `IVddIo` 测试缝：可注入卡死/超时 IOCTL，单测验证调用有界、`IsFaulted`/`LastIoError` 正确，故障后心跳不再发起 IOCTL。
 - `launch_or_place_app(place=true)` 放置失败时自动尝试一次 `ensure_on_display`（同完整性目标），成功返回 `placement_fallback=ensure_on_display` 警告。
 

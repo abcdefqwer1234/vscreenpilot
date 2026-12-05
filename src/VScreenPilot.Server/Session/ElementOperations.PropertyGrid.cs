@@ -132,10 +132,22 @@ internal sealed partial class ElementOperations
             {
                 if (reveal)
                 {
-                    List<GridCell> targets = pageSeeds
+                    List<GridCell> allTargets = pageSeeds
                         .Where(seed => string.IsNullOrEmpty(seed.Row.Value))
                         .Select(seed => seed.Label)
                         .ToList();
+                    List<GridCell> targets = root is null
+                        ? allTargets
+                        : allTargets
+                            .Where(seed => IsInsideRootViewport(seed.Info, root))
+                            .ToList();
+
+                    if (allTargets.Count > targets.Count)
+                    {
+                        warnings.Add(
+                            $"row_select_reveal_limited; visible={targets.Count}, " +
+                            $"requested={allTargets.Count}; scroll the grid or use smaller pages");
+                    }
 
                     if (targets.Count > 0)
                     {
@@ -953,6 +965,27 @@ internal sealed partial class ElementOperations
         }
 
         return ordered.Skip(start).Take(take).ToList();
+    }
+
+    /// <summary>行点击点是否落在网格根可见区内；用于只 reveal 当前视口行。</summary>
+    private static bool IsInsideRootViewport(UiaElementInfo info, UiaElementHandle root)
+    {
+        if (info.Offscreen || info.Width <= 0 || info.Height <= 0)
+        {
+            return false;
+        }
+
+        UiaElementInfo view = root.Info;
+
+        if (view.Width <= 0 || view.Height <= 0)
+        {
+            return true;
+        }
+
+        int x = info.Left + Math.Clamp(info.Width / 4, 8, 80);
+        int y = info.Top + Math.Max(1, info.Height) / 2;
+
+        return x >= view.Left && y >= view.Top && x < view.Right && y < view.Bottom;
     }
 
     /// <summary>行点击点是否落在窗口和网格可见区内；不可见时先 ScrollIntoView。</summary>

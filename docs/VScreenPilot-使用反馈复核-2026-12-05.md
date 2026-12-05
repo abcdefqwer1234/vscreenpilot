@@ -168,11 +168,12 @@ CCW 的“属性”面板结构：`PropertyGrid` 是一个 `Table`，每个属�
 
 | 项 | 结果 | 证据 |
 | --- | --- | --- |
-| `read_property_grid` 500 行 | **通过** | `reveal-grid --rows=500`：`row_count=500`、`truncated=false`、Prop1…Prop500 无缺失，约 38.6s；`row_start=480` 返回 Prop481…Prop500 |
+| `read_property_grid` 500 行（`reveal=never`） | **通过** | `reveal-grid --rows=500`：`row_count=500`、`truncated=false`、Prop1…Prop500 无缺失；本机 38.6～94.5s（取决于 UIA 是否一次实现全部行）；`row_start=480` 返回 Prop481…Prop500 |
+| `read_property_grid` 跨视口 `reveal=auto` | **安全降级** | 只 reveal 当前可视区（约 20 行），值全部正确；超出部分返回 `row_select_reveal_limited; visible=20, requested=120`，不再产生错值；更大网格用 `reveal=never` + 手动滚动/小页 |
 | DPI 矩阵 100/125/150/175/200% | **通过** | DPI 96/120/144/168/192；Submit 按钮 bounds 随缩放变化；bounds 中心 `click(channel=input)` 均命中 `Submit`，`verified=true`，点击回执文件生成；结束后恢复 175% |
 | `IVddIo` 测试缝 | **通过** | 注入卡死 IOCTL：调用有界返回、`IsFaulted=true`、`LastIoError=258`；故障后 `Update` 不再发起 IOCTL；2 个单测通过 |
 | VDD 43 错误边界 | **通过** | 43 状态下 `ensure_display` 630ms 返回 `E_VDD_DEVICE`；`--recover-display` 恢复 `OK`；恢复后单次冷启动通过 |
-| 确定性 500 行滚动 | **通过** | 自动 ScrollPattern 从顶部逐页累计；页数/值写入 `row_select_autoscroll_pages`；超出页返回 `row_start` 切片 |
+| 确定性 500 行滚动 | **通过** | `reveal=never` 自动 ScrollPattern 从顶部逐页累计；页数写入 `row_select_autoscroll_pages`；超出页返回 `row_start` 切片 |
 
 ### 仍未完成
 
@@ -184,6 +185,7 @@ CCW 的“属性”面板结构：`PropertyGrid` 是一个 `Table`，每个属�
 | CCW 12 行 Custom 属性网格 | CCW 新建项目/Add Device 流程仍受自身 UI 与焦点问题阻塞；`real-property-grid` 30 行与 `reveal-grid` 500 行靶标覆盖读取链路 |
 | Windows 11 打包版 Notepad `place=true` | 已新增自动 `ensure_on_display` 回退；物理屏通过，混合 DPI + VDD 场景仍可能 `E_TARGET_OFFSCREEN` |
 | VS-015 坐标偏移根因 | DPI 矩阵已验证“UIA bounds → 输入点击”在 100%～200% 均命中；剩余风险是自绘控件/列分隔线，已用 `at=label/value` 与 `click_ref` 兜底 |
+| `read_property_grid` 跨视口取值 | `reveal=auto` 只保证当前可视区（约 20 行）；超出返回 `row_select_reveal_limited`，需滚动网格或按小页调用；500 行标签可用 `reveal=never` |
 
 ---
 
@@ -192,7 +194,7 @@ CCW 的“属性”面板结构：`PropertyGrid` 是一个 `Table`，每个属�
 ```powershell
 dotnet build VScreenPilot.slnx -c Debug
 dotnet test VScreenPilot.slnx -c Debug --no-build
-# 466 unit + 24 contract
+# 468 unit + 24 contract
 
 node scripts/check-docs-links.mjs
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-doc-facts.ps1
