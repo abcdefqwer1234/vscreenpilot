@@ -1,9 +1,11 @@
-# VScreenPilot
+﻿# VScreenPilot
 
 Run Windows desktop apps on a **throwaway virtual display** so an AI agent can screenshot, click,
 type, locate elements and verify results — without stealing your cursor or covering your desktop.
 
-- One MCP server, 30 tools (including `snapshot`, `click_ref`, `select_tab`, `read_table`,
+- One MCP server, 41 tools (including `snapshot`, `click_ref`, `select_tab`, `read_table`,
+- Stable session: frontend MCP + daemon ToolRpc. `tools/list` survives daemon crashes; unavailable daemon returns `E_DAEMON_DOWN` immediately.
+- Deep inspection: property grids, clipboard primitives, `read_element`, and PaddleOCR `mode=verbatim` with per-line confidence.
   `lease_input`, `run_actions`, `list_windows`, `get_processes`, `set_display`, `read_screen_text`, `click_text`).
 - UIA first, MSAA for legacy Office dialogs, Windows OCR for canvas-style apps.
 - Virtual display, focus/cursor guards, write scheduler, snapshot-scoped refs, unified error catalog.
@@ -13,9 +15,9 @@ type, locate elements and verify results — without stealing your cursor or cov
 
 > Version 0.4.0 (2026-11-27). This is a **0.x technical preview**: tool names and parameters are
 > frozen by contract, but 0.x may still contain breaking changes; read
-> [CHANGELOG.md](CHANGELOG.md) before upgrading. For 0.4.0 as-built details see
-> [技术文档.md](技术文档.md) and [docs/架构说明.md](docs/架构说明.md); the full documentation
-> index is [docs/README.md](docs/README.md); 0.1.0 implementation details live in git history.
+> [CHANGELOG.md](CHANGELOG.md) before upgrading. For as-built details see
+> [技术文档.md](技术文档.md); the documentation index is [docs/README.md](docs/README.md);
+> 0.1.0 implementation details live in git history.
 
 ## Requirements
 
@@ -69,13 +71,11 @@ From source:
 
 ## Documentation
 
-- [Technical manual](技术文档.md)
+- [Technical manual](技术文档.md) (single as-built source: architecture, 41 tools, acceptance, history)
 - [Documentation index](docs/README.md)
-- [Architecture](docs/架构说明.md)
 - [Error catalog](docs/errors.md)
 - [Release guide](docs/发布手册.md)
-- [0.4.0 acceptance and known limits](docs/2026-11-剩余任务与Issue复核.md)
-- [Audit reports (0.1.0 history)](docs/audit/第二轮测试报告.md)
+- [User feedback and VS issue list](docs/VScreenPilot-使用反馈与Issue清单-2026-12-01.md)
 
 ## Limits
 
@@ -94,3 +94,4 @@ VScreenPilot is **not a sandbox** and runs with your user token. See [SECURITY.m
 ## License
 
 MIT. Third-party components and driver notices: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+

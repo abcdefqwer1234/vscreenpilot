@@ -1,5 +1,113 @@
 # Changelog
 
+## 未发布 — CCW 安装实测修复
+
+### Added
+
+- 新增 `ensure_display`：显式挂载/修复显示；`get_environment` 改为只读，不再隐式挂屏或做 IOCTL。
+- 新增 `VSP_DISPLAY_MODE=virtual|physical|auto`：`physical` 直接操作主屏工作区（`isolation=none`），`auto` 需 `VSP_ALLOW_PHYSICAL_FALLBACK=1`。
+- 新增 `--recover-display`：管理员权限下全局串行重启 `ROOT\DISPLAY\0000`，带 10 秒冷却。
+- 新增 `--elevated-broker` + `VSP_BROKER_PIPE`：Medium daemon 通过窄口 High broker 驱动提权安装器。
+- 新增错误码：`E_DISPLAY_LOST`、`E_VDD_DEVICE`、`E_VDD_IO`、`E_VDD_NOT_MOUNTED`、`E_VDD_OPEN`、`E_VDD_RECOVERY_REQUIRED`、`E_DAEMON_STOP_TIMEOUT`、`E_NO_WINDOW`；错误包新增 `auto_retry`。
+- `capture_screen` 新增 `wait_for_display_ms`（默认 0）：已有显示丢失时快速返回 `E_DISPLAY_LOST`；正数最多等待自愈。
+- Debug 构建新增 `VSP_TEST_MODE=1` + `vsp-test-display-lost.flag` 可控丢屏注入，用于验证 `capture_screen` 快速失败；Release 构建不编译该钩子。
+- `read_property_grid` 新增 `reveal=auto|never`：auto 逐行选中读取值，never 完全不注入输入；`read_table(mode=label_value)` 固定 never。
+- `launch_or_place_app(place=true)` 放置失败时自动尝试一次 `ensure_on_display`（同完整性目标），成功返回 `placement_fallback=ensure_on_display` 警告。
+
+### Changed
+
+- `VddIo` 所有 IOCTL 有界：超时后不再执行无界 `GetOverlappedResult(..., true)`，改为后台收尾；`VddDevice.Dispose` 不再等待 `_ioGate`。
+- `CmProbFailedPostStart` 修正为 43，新增 `CmProbFailedStart=10`；`E_DRIVER` 拆分为可行动的显示/驱动错误。
+- 显示分辨率请求失败时回退当前/最接近模式，返回 `display_degraded`、`requested_mode`、`actual_mode`、`supported_modes`。
+- `virtual_screen` 改为当前虚拟屏；新增 `desktop_bounds` 与 `work_area`。
+- `shutdown` 增加 5 秒硬退出 watchdog；registry 增加 `stopping`、stale 清理和真实 owner 来源。
+- `--cli stop` 等待进程退出，超时返回 `E_DAEMON_STOP_TIMEOUT`；`--force` Kill 后 `WaitForExit`。
+- `list_windows.title_contains` 先匹配真实标题再脱敏；新增 `include_titles` 与 `title_match`。
+- `launch_or_place_app` 支持子进程窗口接管、`on_no_window=fail`、`candidate_windows`，并校验放置结果（`placed/placement_error`）。
+- attach/get_ui_tree/snapshot 增加 UIPI 预检；`snapshot{include_screenshot:true}` 对 High 目标仍返回截图，但 tree 标记 `blocked_reason=uipi`。
+- `--doctor` 增加 `display` 段、`pnp_problem_code`、`display_ready`、`overall_ready`、`supported_modes`。
+- `click_ref` 的 `hit_match` 改为以点击前命中元素为准；无效 bounds 返回未知而不是 false；宽扁属性行未显式 `at` 时优先点 `label`，每次尝试前刷新 bounds。
+- `read_property_grid` 改为“先定位当前页、只 reveal 当前页”，修复 `row_start>120` 永远读不到值的问题；语义值来源标注更准确（`row-select`/`uia-value`）。
+- `read_property_grid` 标记为非只读工具（`readOnly=false`、`mutates=true`）；只读会话自动补 `reveal=never`，嵌套 `run_actions` 需显式传 `reveal=never`。
+- `ElementValueReader` 在 MSAA/Win32 按点读取前检查点是否仍在目标窗口；被遮挡时返回 `point_occluded`，避免读到遮挡窗口文本。
+
+### Fixed
+
+- `--recover-display` 改为异步读取 `pnputil` 输出，避免输出管道填满导致 `WaitForExit` 超时失效。
+- broker 默认只接受与自身同路径的 `VScreenPilot.exe`；`dotnet` 宿主需 `VSP_BROKER_ALLOW_DOTNET=1`。
+- elevated broker 管道使用 Medium mandatory label 创建；Medium 主 daemon 可以连接 High broker，不再因完整性标签报 `Access to the path is denied`。真实 `Setup.exe → CommonInstall.exe` 安装器已通过 Medium→High broker 启动、读树和点击。
+- 已知限制：Windows 11 打包版 Notepad 的 `launch_or_place_app(place=true)` 仍可能返回 `E_TARGET_OFFSCREEN`；使用 `place=false` + `ensure_on_display` 可归位。
+- 正常 EOF/空闲退出也启动 6 秒 exit watchdog；窗口归位与 UIA/COM 释放移入 3 秒清理预算。
+- `snapshot` 在 UIPI 下 root 为空时合成 root-only 树，仍返回截图并标记 `blocked_reason=uipi`。
+- 非最大化放置不再要求窗口左上角精确等于工作区原点，避免误报 `E_TARGET_OFFSCREEN`。
+- VDD 故障后心跳停止发起 IOCTL，避免后台收尾线程累积。
+- physical/故障状态不再重复枚举显示模式。
+- 新增 `--display-mode` CLI 参数；`VirtualDisplayController` 实现 `IWorkAreaProvider`。
+- `E_DISPLAY_LOST`、`E_VDD_NOT_MOUNTED`、`E_VDD_RECOVERY_REQUIRED` 进入实际错误路径。
+- `--doctor` 通过 `wevtapi` 查询 WUDF 10111；`get_environment` 叠加 broker 的 apps/foreground。
+- watchdog 退出保留 dead registry 的 `last_exit`；诊断视图使用真实 `Elevated` 和 display mode/state/ready。
+- physical 模式下 `channel=input` 点击不再因 `_cursorGuard` 为空抛 `NullReferenceException`；光标护栏回调改为空安全。
+- `read_property_grid` 对 WinForms PropertyGrid 逐行选中以读取值编辑框，返回 `source=row-select`；空值/分类行明确 `value_empty`，不再需要外部脚本逐行 `Ctrl+C`。
+- `read_property_grid` 工具超时与 `run_actions` 单步默认超时提升到 60s，避免 25–39 行属性网格在批次中误报 `E_TIMEOUT`。
+- `read_property_grid` 逐行选中前检查 UIPI、交互桌面、前台获取与点遮挡；失败返回 `row_select_skipped_uipi`/`row_select_foreground_failed`/`row_select_occluded`，不再盲点其他窗口。
+- `read_property_grid` 注入期间暂停光标/焦点护栏；`freshness=stable` 与 `row-select` 同时使用时不再丢值（返回 `stable=false` + `stable_skipped_after_row_select`）。
+- `read_property_grid` 在 provider 只实现可视行时返回 `row_select_scroll_required`/`row_select_out_of_window` 告警，明确尚未自动滚动。
+
+---
+
+## 未发布 — 感知/窗口/批处理改造
+
+### Added
+
+- 新增 `read_element`：一次返回 value/text/help_text/item_status、toggle/selected/expanded、enabled/visible/offscreen、focus、patterns、source/confidence、bounds，并支持 `freshness=live|stable`。
+- 新增统一值读取链：UIA Text/Value/Legacy/属性 → MSAA `accValue`/`accDescription` → Win32 `WM_GETTEXT` → 剪贴板/OCR（显式允许时）；失败返回 `E_VALUE_UNREADABLE` + `tried[]`。
+- 新增 `read_property_grid` 与 `read_table(mode=label_value)`：覆盖整行单元素、行内标签/值单元格、只有 MSAA/剪贴板三种属性网格形态；支持 `freshness=stable` 行级指纹。
+- 新增 `read_clipboard`/`write_clipboard`/`copy_text`/`wait_for_clipboard_change`；`copy_text` 支持 `copy_mode=row|cell|raw`，属性网格默认复制整行并解析 `name\tvalue`，默认还原剪贴板。
+- 新增 `ensure_on_display`/`refresh_element`/`select_element`/`expand_element`；只读会话可执行 `select_element`/`expand_element`/`copy_text` 与只读 `run_actions` 批次。
+- `run_actions` 支持 `as`/`collect`/`for_each`、`total_timeout_ms`（覆盖外层 120s）与 `max_output_bytes`；白名单加入所有新读工具。
+- `press_keys` 的 `keys` 支持字符串数组（数组=一个组合键，如 `["Ctrl","End"]`），`sequence` 表示多个组合；新增 `hold_ms`/`repeat`/`delay_ms`。
+- `wait_for(type=ready)`：窗口可见 + WM_NULL 响应 + bounds 稳定 + 可选元素存在。
+- `snapshot` 支持 `semantic_only`（不挂载虚拟屏）与 `root_strategy`；`get_ui_tree` 支持 `time_budget_ms`/`cursor`/`root_strategy`/`next_cursor`；`find_element`/`snapshot`/`get_ui_tree` 共用 root 选择器。
+- `launch_or_place_app(position_guard=true)`/`ensure_on_display(guard=true)` 可启用持续 `position_guard`：daemon 每 500ms 轮询，窗口被应用搬出虚拟屏时自动移回（含主窗口与对话框）。
+- `launch_or_place_app` 的 `close_on_release` 默认改为 `false`：release/daemon 停止保留应用并归位，不再默认关闭；只有显式 `close_on_release=true` 才关闭。`managed` 应用也不再加入 kill-on-close Job。
+- `get_ui_tree` 的 `cursor` 改为 DFS offset 分页：`next_cursor` 是已返回节点数，继续调用可逐页读完；页面带 `depth/has_children`。
+- `find_element(new_snapshot=true)` 现在用实时属性覆盖缓存；`read_element(backend=uia|msaa|win32)` 可显式选择值读取后端。
+- 剪贴板原语带 sequence；`copy_text` 返回 `raw`/`parsed`/`changed`。
+- `read_screen_text` 新增 `mode=locate|verbatim`；没有高精度引擎时 `verbatim` 明确返回 `E_OCR_ENGINE_MISSING`。
+- 新错误码：`E_VALUE_UNREADABLE`、`E_OCR_ENGINE_MISSING`、`E_APP_OWNER_LOST`、`E_DAEMON_DOWN`、`E_DAEMON_STARTING`。
+- 默认架构改为“前端 MCP + daemon ToolRpc”：前端持有 stdio/tools-list/schema 与 MCP 生命周期，daemon 只执行工具；daemon 崩溃后自动重启，`tools/list` 不消失，停止/断开返回 `E_DAEMON_DOWN`。
+- 新增 `--legacy-mcp` 保留旧的 daemon 内 MCP 模式；`--cli stop` 写入 stop marker，前端不再自动拉起。
+- 接入 PaddleOCRSharp 6.2.0（含 Paddle.Runtime.win_x64 原生库与模型）作为 `read_screen_text(mode=verbatim)` 的高精度引擎；返回行级 `confidence`。许可证与分发声明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)（Apache-2.0）。
+- 工具数增至 41；`ToolSchemaSnapshotTests`/`ReleaseReadinessTests`/审计基线同步更新。
+- `click_ref` 新增 `at=center|label|value`、`select_only`、`max_attempts`，返回 `attempts[]`/`hit_match`/`hit_source`；点击后按 runtime_id/name+control_type+bounds 校验命中，不一致时按剩余位置重试，`select_only` 不降级坐标点击。
+- `click` 返回 `bounds_source` 与 `dpi_scale`；坐标点击没有目标 ref，`hit_match` 恒为 null。
+- `find_element` 新增 `backend/freshness/refresh/quiet_ms/include_values`：`live` 使用实时属性，`stable` 在 `quiet_ms` 内二次采样，`include_values` 返回 `value/source/readable`；输出增加 `stable/warnings/snapshot_generation`。
+- `ensure_on_display` 新增 `mode=move|restore|none` 与 `guard_ttl_ms`，目标必须是已接管窗口，否则 `E_APP_OWNED`；guard 按窗口设置。
+- `launch_or_place_app` 新增 `ownership=attached|managed|ephemeral|detached`；`ephemeral` 默认 `close_policy=on_disconnect`，`detached` 不加入 Job。
+- `release_environment` 新增 `close_policy` 覆盖；`on_release/on_disconnect/on_daemon_exit` 只在对应触发来源关闭，`detached` 始终只归位。
+- `get_environment.apps[]` 返回真实 `ownership/close_policy/owner_alive/windows[]`，`windows[].position_guard` 按窗口返回。
+- daemon 启动等待改为 200→400→800→1600→2000ms 指数退避；`InstanceRegistry` 记录 `crash_count/last_error`，`--cli status` 的 `uptime_ms` 改为 daemon 启动时长。
+- `close_policy` 现在真正按触发来源生效：`on_dirty=abort` 时走安全关闭（发 WM_CLOSE、不强杀），未关闭则归位，避免窗口留在已摘除的虚拟屏。
+- 崩溃状态保存真实 `ownership/close_policy/owner_last_seen`；恢复时保留这些字段，并在原显示器不存在时 clamp 到主屏。
+- `click_ref` 的 `hit_match` 在 runtime_id 不同时继续按 name/control_type/bounds 判定，修复属性网格标签/值单元格和 MSAA ref 的误判。
+- `wait_for(element_stable/element_value)` 支持 `ref`，`ui_idle` 支持 `hwnd`；value 读取统一走 `ElementValueReader`。
+- `get_ui_tree` 的 `max_depth` 只在确实还有更深子节点时截断；分页到达内部上限时明确 `cursor_limit`。
+- `find_element(within)` 的 `freshness` 使用非缓存读取；`include_values` 支持 MSAA；`backend=msaa` 与 `within` 组合明确返回 `E_INVALID_ARG`。
+- takeover 使用请求的 `ownership`；`ephemeral` 接管已有窗口也会在断开关闭。
+
+### Changed
+
+- `get_element_text` 改用统一值读取链；密码控件不返回值，也不会走剪贴板/OCR。
+- `find_element`/`read_table`/`get_ui_tree` 的语义读取不再强制窗口在虚拟屏上；截图/OCR/坐标/键盘/剪贴板仍要求 on-display。
+- `ArgumentValidator` 对范围/枚举/类型分别生成可行动错误消息（如 “不能小于/大于”）。
+
+### Docs
+
+- 文档收敛：`技术文档.md` 成为唯一 as-built 事实源；补齐 9 个新工具契约、`for_each`/`item_as`/`collect`、`label_value`、所有权状态机、统一值读取链与 RootSelector。
+- 已完成的改造方案、进一步修复方案、`docs/架构说明.md`、`docs/架构规则.md`、`docs/2026-11-剩余任务与Issue复核.md` 与 `docs/audit/` 历史报告已提炼进 `技术文档.md` §14.4、§15.2、§15.7、§17.5、§17.6 后删除。
+- `docs/README.md` 重写为当前索引，并在“已退役文档”表记录删除去向；README、CONTRIBUTING、需求文件、发布手册中的工具数与链接同步为 40。
+- 已删除文档的原文可在 git 历史中查看；本文件历史段中的 `docs/audit/*` 路径只表示当时的归档位置，不再指向现存文件。
+
 ## 0.4.0 — 2026-11-27（issues I-01 ~ I-14 修复批次）
 
 ### Added

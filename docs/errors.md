@@ -1,6 +1,7 @@
 # 错误码目录
 
-> 所有对外错误都包含 `code`、`message`、`details`、`retryable`、`stage`、`hint`、`docs`、`request_id`。
+> 所有对外错误都包含 `code`、`message`、`details`、`retryable`、`auto_retry`、`stage`、`hint`、`docs`、`request_id`。
+> `retryable` 表示调用方可以重试；`auto_retry` 表示前端可以安全地自动重放（通常只对只读工具）。
 > `docs` 是本文件的完整 HTTPS 锚点（可用 `VSP_DOCS_BASE_URL` 覆盖）。错误码的唯一事实来源是 `src/VScreenPilot.Abstractions/Errors/ErrorCatalog.cs`，
 > 单元测试会检查每个码都有可操作的 hint/summary/stage。
 
@@ -50,9 +51,15 @@
 | `E_APP_GONE` | 目标进程已退出 | 重新 `launch_or_place_app` |
 | `E_APP_OWNED` | 窗口属于另一个 MCP 客户端 | 让该客户端 release，或为当前客户端启动独立实例 |
 | `E_SCREEN_LEASED` | 另一个客户端持有屏幕租约 | 等待其 release_environment 或空闲超时后重试 |
-| `E_DRIVER` | VDD IOCTL 失败 | `--doctor` 查看；必要时重启服务端 |
+| `E_DRIVER` | VDD IOCTL 失败（暂时） | `--doctor` 查看；必要时重启服务端 |
 | `E_DRIVER_OPEN` | VDD 设备打不开 | 查看 `driver.open_error`；驱动可能被其他进程占用 |
 | `E_DISPLAY` | 显示拓扑操作失败 | 检查是否有其他显示管理软件占用 |
+| `E_DISPLAY_LOST` | 虚拟屏从拓扑消失，正在/需要重建 | 等待 `retry_after_ms`；或 `ensure_display` / `VSP_DISPLAY_MODE=physical` |
+| `E_VDD_DEVICE` | VDD PnP 问题码（43/10/22 等） | 按 `details.pnp_problem_code` 处置；43 运行 `--recover-display` |
+| `E_VDD_IO` | VDD IOCTL 超时/被取消 | 稍后重试；多次失败用 `--recover-display` |
+| `E_VDD_NOT_MOUNTED` | 设备正常但没有 monitor | 运行 `ensure_display`，或使用 `VSP_DISPLAY_MODE=physical` |
+| `E_VDD_OPEN` | VDD 控制句柄打不开 | 检查设备状态与权限 |
+| `E_VDD_RECOVERY_REQUIRED` | 所有恢复阶梯失败 | 运行 `--recover-display` 或重启系统 |
 | `E_TIMEOUT` | 工具超时 | 可重试；若持续超时，先保存再 `release_environment{on_dirty:"force",allow_data_loss:true}` 重置会话 |
 | `E_DATA_LOSS_REQUIRED` | release 的 `force`/`discard` 会丢弃未保存内容 | 先保存；确认可丢弃后传 `allow_data_loss=true` |
 | `E_BUSY` | 另一个写操作正在执行、release 等不到只读观察结束，或读工具等 release 结束超时 | 按 `details.retry_after_ms` 重试；release 请等 snapshot/capture 返回后再试 |
@@ -94,6 +101,7 @@
 | `E_APP_EXITED` | 目标进程已退出 | 重新 `launch_or_place_app` |
 | `E_APP_NOT_ALLOWED` | 路径不在 `VSP_APP_ALLOWLIST` | 调整白名单或换可执行文件 |
 | `E_APP_START` | 可执行文件不存在/无法启动 | 检查 `path` 与权限 |
+| `E_NO_WINDOW` | 目标进程没有可见窗口（`on_no_window=fail`） | 查看 `details.candidate_windows`；安装器引导器通常会拉起子进程 UI |
 | `E_DISPLAY_ADD` | 添加虚拟屏失败 | 检查驱动与显示上限 |
 | `E_DISPLAY_MODE` | 设置分辨率/位置失败 | 换分辨率或摘除其他虚拟屏 |
 | `E_ELEMENT_DISABLED` | 控件被禁用 | 先完成前置步骤 |
@@ -286,6 +294,54 @@
 
 显示操作失败（stage: `display`）
 
+<a id="e_display_lost"></a>
+
+### E_DISPLAY_LOST
+
+虚拟屏已从桌面拓扑消失（stage: `display`，`retryable=true`，只读工具可 `auto_retry`）。`details` 可能包含 `device`、`last_geometry`、`event_id=10111`。等待 `retry_after_ms` 后重试，或显式调用 `ensure_display`；physical 模式可绕过 VDD。`capture_screen` 在已有工作区丢失且 `wait_for_display_ms=0` 时直接返回该错误。
+
+<a id="e_vdd_device"></a>
+
+### E_VDD_DEVICE
+
+VDD 设备处于 PnP 问题状态（stage: `display`，`retryable=false`）。`details.pnp_problem_code` 给出 43/10/22 等；43（`CM_PROB_FAILED_POST_START`）用 `--recover-display`，10（`CM_PROB_FAILED_START`）检查启动失败原因。
+
+<a id="e_vdd_io"></a>
+
+### E_VDD_IO
+
+VDD IOCTL 超时或被取消（stage: `display`，`retryable=true`）。`details` 包含 `last_io_ms`、`last_io_error`、`fault_reason=ioctl_timeout`。稍后重试；多次失败用 `--recover-display`。
+
+<a id="e_vdd_not_mounted"></a>
+
+### E_VDD_NOT_MOUNTED
+
+VDD 设备正常，但当前没有 monitor（stage: `display`）。运行 `ensure_display` 挂载，或使用 `VSP_DISPLAY_MODE=physical`。
+
+<a id="e_vdd_open"></a>
+
+### E_VDD_OPEN
+
+VDD 控制句柄打不开（stage: `display`）。区分 `interface_absent` 与权限/占用；检查 `details.win32_error`、`interface_present`。
+
+<a id="e_vdd_recovery_required"></a>
+
+### E_VDD_RECOVERY_REQUIRED
+
+所有恢复阶梯（重建 monitor → 重开句柄 → 重启 PnP → physical 回退）均失败（stage: `display`）。运行 `--recover-display` 或重启系统。
+
+<a id="e_daemon_stop_timeout"></a>
+
+### E_DAEMON_STOP_TIMEOUT
+
+`--cli stop` 等待进程退出超时（stage: `daemon`，`retryable=true`，`auto_retry=false`）。重试或 `--cli stop --force`；不要自动重复 stop。
+
+<a id="e_no_window"></a>
+
+### E_NO_WINDOW
+
+目标进程没有可见窗口，且调用方设置 `on_no_window=fail`（stage: `launch`，`retryable=false`）。`details.candidate_windows` 给出启动进程树内的候选窗口；安装器引导器通常会拉起子进程 UI。
+
 <a id="e_timeout"></a>
 
 ### E_TIMEOUT
@@ -469,3 +525,14 @@ UIA 调用失败（stage: `uia`）
 
 输入租约被占用（stage: `focus`）
 
+
+## 感知 / 剪贴板 / daemon（2026-12）
+
+| 错误码 | 含义 | 下一步 |
+| --- | --- | --- |
+| `E_VALUE_UNREADABLE` | UIA/MSAA/Win32/剪贴板都没有读到值 | 用 `read_element(allow_clipboard=true)`、`read_property_grid`，或先 `ensure_on_display` |
+| `E_OCR_ENGINE_MISSING` | 逐字 OCR 需要外部高精度引擎 | 配置高精度 OCR 引擎；或改用语义读取 |
+| `E_APP_OWNER_LOST` | 应用已被其他客户端接管 | 重新 attach/takeover 后再操作 |
+| `E_DAEMON_DOWN` | daemon 不可用或已崩溃 | 前端会保留 tools/list 并自动重启；稍后重试 |
+| `E_DAEMON_STARTING` | daemon 正在启动 | 先查 `--cli status`；只读工具按 `retry_after_ms` 重试 |
+| `E_DAEMON_STOP_TIMEOUT` | 停止等待超时 | 重试或 `--cli stop --force`；不要自动重复 stop |

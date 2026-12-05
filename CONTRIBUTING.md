@@ -14,7 +14,7 @@ dotnet test tests/VScreenPilot.Tests.Contract/VScreenPilot.Tests.Contract.csproj
 
 ## 2. 改代码前的红线
 
-外特性冻结清单在 [`技术文档.md`](技术文档.md) §15.4；`ToolSchemaSnapshotTests` 会校验 30 工具 schema 与 `tools/audit/baseline/0.4.0/server.json` 一致。提交前至少跑：
+外特性冻结清单在 [`技术文档.md`](技术文档.md) §15.4；`ToolSchemaSnapshotTests` 会校验 40 工具 schema 与 `tools/audit/baseline/0.4.0/server.json` 一致。提交前至少跑：
 
 ```powershell
 dotnet build VScreenPilot.slnx -c Release
@@ -69,6 +69,5 @@ pwsh tools/audit/run_all.ps1 -Exe artifacts/server/VScreenPilot.exe -Out tools/a
 
 改动架构或新增工具后同步更新：
 
-- `docs/架构说明.md`：分层、并发模型、已知未完成项。
-- [`技术文档.md`](技术文档.md)：机制、工具、共享实例、重构史与不变量清单。
+- [`技术文档.md`](技术文档.md)：唯一 as-built 主手册，包含分层、并发模型、工具契约、共享实例、验收与重构史。
 - `docs/errors.md`：错误码与 `docs` 锚点。

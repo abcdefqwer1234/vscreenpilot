@@ -2,15 +2,17 @@
 
 把 Windows 桌面应用放到一块**用完即走、看不见的虚拟屏**上，让 AI 通过 MCP 工具完成截图、点击、输入、语义定位和结果验证。你在主屏继续工作，它不抢鼠标、不挡窗口、不误点你的桌面。
 
-- 对外：一个 MCP Server，30 个工具（含 `snapshot` / `click_ref` / `select_tab` / `list_windows` / `get_processes` / `set_display` / `read_screen_text` / `click_text`）。
+- 对外：一个 MCP Server，41 个工具（含 `snapshot` / `click_ref` / `select_tab` / `list_windows` / `get_processes` / `set_display` / `ensure_display` / `read_screen_text` / `click_text`）。
+- 稳定会话：前端 MCP + daemon ToolRpc；daemon 崩溃/重启时 `tools/list` 不消失，不可用立即返回 `E_DAEMON_DOWN`。
+- 高精度核对：属性网格/标签-值读取、剪贴板原语、`read_element`，以及 PaddleOCR `mode=verbatim` 逐字与置信度。
 - 对内：自动挂载 1280×720 虚拟屏（可配置、运行期可改）、启动/接管应用、归位、清理、记日志。
 - 运行期不需要管理员权限；首次安装一次 Parsec VDD 即可。
 - 语义后端：UIA 为主，MSAA 兜底（Office 旧对话框），OCR 兜底（画布型应用）；支持 UWP `ApplicationFrameWindow`。
-- 共享实例与 as-built 细节见 [`技术文档.md`](技术文档.md)、[`docs/架构说明.md`](docs/架构说明.md)；版本变更与错误目录见 [`CHANGELOG.md`](CHANGELOG.md)、[`docs/errors.md`](docs/errors.md)；0.4.0 验收与已知限制见 [`docs/2026-11-剩余任务与Issue复核.md`](docs/2026-11-剩余任务与Issue复核.md)。
-- 测试与复现见 [`docs/audit/第一轮测试报告.md`](docs/audit/第一轮测试报告.md)（历史 0.1.0：Word/CCW 与重构）与 [`docs/audit/第二轮测试报告.md`](docs/audit/第二轮测试报告.md)（历史 0.1.0：PPT 与修复）；原始记录已汇总进这两份报告。
+- 共享实例与 as-built 细节见 [`技术文档.md`](技术文档.md)；版本变更与错误目录见 [`CHANGELOG.md`](CHANGELOG.md)、[`docs/errors.md`](docs/errors.md)；验收状态与已知限制见技术文档 §15.7、§13.6。
+- 早期 Word/CCW、PPT 审计与 CCW 实机结论已并入 [`技术文档.md`](技术文档.md) §17.6；原始报告可从 git 历史追溯。
 
 > 版本 0.4.0（2026-11-27）。这是 **0.x 技术预览**：工具名与参数已按契约冻结，但 0.x 阶段仍可能做不兼容调整；升级前请看 [CHANGELOG](CHANGELOG.md)。
-> 0.4.0 的 as-built 以 [技术文档.md](技术文档.md) 和 [架构说明](docs/架构说明.md) 为准；0.1.0 的实现细节查 git 历史。需求契约见 [需求文件.md](需求文件.md)，文档总索引见 [docs/README.md](docs/README.md)。
+> 0.4.0 的 as-built 以 [技术文档.md](技术文档.md) 为唯一事实源；0.1.0 的实现细节查 git 历史。需求契约见 [需求文件.md](需求文件.md)，文档总索引见 [docs/README.md](docs/README.md)。
 
 ---
 
@@ -39,13 +41,17 @@ VScreenPilot 的做法：
 
 | 工具 | 用途 |
 | --- | --- |
-| `get_environment` | 驱动、虚拟屏、主屏、前台、光标、焦点控件、已接管应用 |
+| `get_environment` | 驱动、虚拟屏、主屏、前台、光标、焦点控件、已接管应用；只读，不隐式挂屏 |
+| `ensure_display` | 显式挂载/修复显示，返回刷新后的环境（写工具） |
 | `snapshot` | 一次返回语义树 + ref + 窗口/对话框/前台 + 可选标注截图 |
-| `capture_screen` | 截虚拟屏或指定区域，返回 PNG + `frame_id` + 区域元数据 |
+| `capture_screen` | 截虚拟屏或指定区域，返回 PNG + `frame_id` + 区域元数据；`wait_for_display_ms` 默认 0（丢屏快速失败） |
 | `read_screen_text` | OCR 读取屏幕/区域文本（画布型应用兜底） |
 | `get_ui_tree` | 读取裁剪后的语义控件树，节点带 `element_ref` |
 | `find_element` | 按名称/类型/AutomationId/角色查找控件，返回 `element_ref`、快照来源与 `outside_snapshot` |
 | `read_table` | 读取表格/网格为行对象，支持列过滤、行偏移与单元格上限 |
+| `read_element` | 一次读全元素状态、值来源与 patterns |
+| `read_property_grid` | 属性网格/标签-值面板按行读取；`reveal=auto`（默认）会逐行选中读取值编辑框，`reveal=never` 纯语义读取；只读会话自动用 never |
+| `read_clipboard` | 读剪贴板文本与序列号 |
 | `get_element_text` | 读正文：优先 TextPattern（Word），其次 ValuePattern |
 | `match_visual` | 模板/颜色/单点像素定位 |
 
@@ -54,11 +60,17 @@ VScreenPilot 的做法：
 | 工具 | 用途 |
 | --- | --- |
 | `click` | 坐标点击；默认 UIA/窗口消息，不动光标；返回 `hit_element`、`observed.changed`、`suspect_noop` |
-| `click_ref` | 按 `element_ref` 点击，优先 UIA pattern；破坏性目标需 `allow_destructive` |
+| `click_ref` | 按 `element_ref` 点击，优先 UIA pattern；宽扁属性行未指定 `at` 时优先点 label，`hit_match` 以点击前命中为准；破坏性目标需 `allow_destructive` |
 | `click_text` | OCR 定位文本并点击（画布型应用兜底） |
 | `select_tab` / `close_tab` | 按名称选中/关闭标签页，避免坐标误点右缘 `✕` |
 | `lease_input` | 申请/续期/释放会话级前台租约，跨多次输入调用保持前台 |
-| `run_actions` | 白名单动作序列，一次调用完成点击→改值→确认，共享一个租约 |
+| `run_actions` | 白名单动作序列，支持变量、`for_each` 与只读批次，一次调用完成点击→改值→确认 |
+| `write_clipboard` | 写剪贴板；默认只覆盖文本，可恢复原内容 |
+| `copy_text` | 从元素复制文本并解析 name/value，属性网格兜底 |
+| `wait_for_clipboard_change` | 等待剪贴板序列号变化 |
+| `refresh_element` | 应用重绘后刷新 ref 的 runtime_id 与 bounds |
+| `select_element` / `expand_element` | 只读选择/聚焦/展开，不触发按钮默认动作 |
+| `ensure_on_display` | 把窗口移回/恢复到虚拟屏，可开启位置守护 |
 | `gesture` | 拖拽、滚轮、移动 |
 | `type_text` | 向焦点输入文本，支持中文；分块回读确认 |
 | `press_keys` | 组合键；支持 `sequence` 连续菜单导航与 `target=current_dialog` |
@@ -212,9 +224,13 @@ VScreenPilot.exe --cli env|snapshot|screen|status|stop
 - **多工作目录/多客户端**：第一个 MCP 进程会优先启动独立 `--daemon`（带 Job breakaway；失败回退进程内 daemon），后续目录的进程自动成为瘦代理；不需要为每个目录配置 `--profile`。客户端断开后会释放屏幕租约并在空闲后清理自己的窗口，daemon 在 `VSP_DAEMON_IDLE_MS` 后退出。旧 0.1.0 实例没有共享管道，升级后先关闭旧实例一次。
 - `get_environment.session.clients[]` 只返回 id/name/connected_at/holds_lease；`session.screen_lease` 给出当前租约。`get_log` 默认只返回本客户端日志，`include_other_clients=true` 可查看全部。
 - `--allow-script` 或 `VSP_ALLOW_SCRIPT=1`：启用 `run_script`。默认关闭，避免任意 PowerShell。
-- `--read-only` 或 `VSP_READ_ONLY=1`：只读会话。`snapshot`/`capture_screen`/`get_environment`/`find_element`/`wait_for`/`assert_region` 可用，写工具返回 `E_READ_ONLY`；共享 daemon 下按客户端握手生效。
+- `--read-only` 或 `VSP_READ_ONLY=1`：只读会话。`snapshot`/`capture_screen`/`get_environment`/`find_element`/`wait_for`/`assert_region` 可用；`read_property_grid` 仅在 `reveal=never` 时可用（顶层调用会自动补 never），写工具返回 `E_READ_ONLY`；共享 daemon 下按客户端握手生效。
 - `VSP_APP_ALLOWLIST`：可选，用分号分隔目录，限制 `launch_or_place_app` 通过 `path` 能启动哪些 exe；按 `window` 标题接管不受此限制。
-- `VSP_DISPLAY_WIDTH` / `VSP_DISPLAY_HEIGHT` / `VSP_DISPLAY_REFRESH`：可选，修改虚拟屏分辨率与刷新率，默认 1280×720@60（范围 800–3840 / 600–2160 / 30–240）。这些值在 daemon 启动时读取；daemon 已运行时改环境变量不会生效，需先 `--cli stop` 或关闭客户端。改分辨率不会改变 96 DPI（100% 缩放）。
+- `VSP_DISPLAY_WIDTH` / `VSP_DISPLAY_HEIGHT` / `VSP_DISPLAY_REFRESH`：可选，修改虚拟屏分辨率与刷新率，默认 1280×720@60（API 接受 800–3840 / 600–2160 / 30–240，实际可用模式由 VDD/EDID 决定）。这些值在 daemon 启动时读取；daemon 已运行时改环境变量不会生效，需先 `--cli stop` 或关闭客户端。请求模式被驱动拒绝时会自动回退到当前/最接近的可用模式，并返回 `display_degraded=true`。
+- `VSP_DISPLAY_MODE=virtual|physical|auto`：`virtual` 默认挂 VDD；`physical` 不挂 VDD，直接在**主屏工作区**操作（`isolation=none`，不隔离用户桌面）；`auto` 在 VDD 不可用时回退 physical，必须同时设置 `VSP_ALLOW_PHYSICAL_FALLBACK=1`。所有边界校验用 `work_area`；`virtual_screen` 只表示当前虚拟屏，`desktop_bounds` 才是整个桌面并集。
+- `ensure_display`：显式挂载/修复显示（写工具）；`get_environment` 只读，不再因为 `ensure=true` 隐式挂屏或做 IOCTL。
+- `--recover-display`：管理员权限下重启 `ROOT\DISPLAY\0000`（PnP 43 等），全局串行 + 10 秒冷却；无权限返回 `E_ELEVATION_REQUIRED`。
+- `--elevated-broker`：高完整性窄口代理。主 daemon 保持 Medium；设置 `VSP_BROKER_PIPE` 后，白名单工具转发到 broker，用于驱动提权安装器。broker 只操作显式目标，不提供脚本/任意路径写文件；默认只接受与 broker 同路径的 `VScreenPilot.exe`，调试 `dotnet` 宿主需 `VSP_BROKER_ALLOW_DOTNET=1`。
 - `VSP_DAEMON_IDLE_MS`：最后一个客户端断开后的空闲宽限，默认 300000（5 分钟）；`0` 立即退出。调大会让虚拟屏在空闲期继续挂在真实桌面上（退出时才摘屏），按需取舍。`VSP_SCREEN_LEASE_WAIT_MS`、`VSP_TOTAL_BUFFER_MB`、`VSP_CLIENT_LIMIT` 分别控制租约等待、总缓冲和客户端上限。
 - `VSP_PROGRESS=1`：发送 `notifications/progress`。默认关闭，避免客户端无法关联 progressToken 时把长任务判成传输错误并断链。
 - `VSP_REF_GENERATIONS`：保留最近几代 `element_ref`，默认 3（范围 2–10），长流程不会两次 snapshot 就失效。
@@ -440,15 +456,13 @@ packaging/                     Inno Setup 与 winget 清单
 tools/                         VddProbe、AotSmokeTest、audit 审计套件
 artifacts/server/               发布 exe
 artifacts/release/              绿色 zip、安装包、symbols
-技术文档.md                      0.4.0 综合技术手册（机制、共享实例、重构史）
+技术文档.md                      唯一 as-built 主手册（机制、工具契约、验收、历史）
 需求文件.md                      需求契约
-docs/README.md                   文档总索引（当前事实源 / 历史归档）
-docs/架构说明.md                 分层、数据流与质量检查
-docs/2026-11-剩余任务与Issue复核.md  0.4.0 验收清单与已知限制
+docs/README.md                   文档总索引
 docs/errors.md                   错误目录
 docs/mcp-config.example.jsonc    OpenCode 接入示例
 docs/发布手册.md                 发布手册（GitHub Release + winget）
-docs/audit/                      历史测试报告、issues 原始报告与修复方案
+docs/VScreenPilot-使用反馈与Issue清单-2026-12-01.md  原始反馈与 VS-001～VS-018
 ```
 
 ## 测试脚本
