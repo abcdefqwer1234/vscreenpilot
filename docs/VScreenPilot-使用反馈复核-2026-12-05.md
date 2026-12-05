@@ -3,7 +3,7 @@
 > **复核对象**：[`VScreenPilot-使用反馈与Issue清单-2026-12-01.md`](VScreenPilot-使用反馈与Issue清单-2026-12-01.md) 的 VS-001～VS-018。
 > **复核环境**：Windows 10.0.26300 x64；CCW 23.00.00（`D:\Tools\CCW-23.00.00\CCW\CCW.Shell.exe`）；VSP Debug/Release 构建。
 > **复核方式**：真实 CCW + VSP MCP（physical 模式，避免在当前机器反复挂载不稳定的 Parsec VDD），并对照源码与契约。
-> **结论**：18 条中 **16 条在源码/单测/确定性靶标层面可判修复**，**2 条部分修复**（VS-015、VS-012 的 locate 模式）；VS-001/VS-010 的真实 CCW 场景、VS-015 根因与 175% DPI 仍待目标机补验。原始“属性网格/剪贴板没有读取通道”的核心评价已经过时。
+> **结论**：18 条中 **16 条在源码/单测/确定性靶标层面可判修复**，**2 条部分修复**（VS-015、VS-012 的 locate 模式）；VS-001/VS-010 的真实 CCW 场景仍待补验。500 行滚动、100%～200% DPI 矩阵与 `IVddIo` 故障注入已在本机通过。原始“属性网格/剪贴板没有读取通道”的核心评价已经过时。
 
 ---
 
@@ -131,8 +131,8 @@ CCW 的“属性”面板结构：`PropertyGrid` 是一个 `Table`，每个属�
 | 隔离性 | ★★★★☆ | ★★★★☆ | physical 隔离与归位已验证；虚拟屏 stop 归位已通过（窗口回到 `(25,25)`） |
 | 通用性 | ★★★☆☆ | ★★★★☆ | 属性网格、剪贴板、`read_element`、OCR verbatim 均已可用 |
 | 可诊断性 | ★★★★★ | ★★★★★ | 错误码/hint/auto_retry/request_id 保持；本次未发现回退 |
-| 可靠性 | ★★★☆☆ | ★★★★☆ | daemon 强杀后 787ms 恢复；断连后所有权可被新客户端接管。**条件性**：VDD 10 次启停未通过，第 5～6 次 WUDF 崩溃（error=1291） |
-| 效率 | ★★☆☆☆ | ★★★★☆ | 属性网格一次调用读全；确定性靶标 12 行约 2.3s。**条件性**：CCW 39 行约 40s 为旧实现数据，新实现未在真实 CCW 复跑 |
+| 可靠性 | ★★★☆☆ | ★★★★☆ | daemon 强杀后 787ms 恢复；断连后所有权可被新客户端接管；VDD 100% DPI 下连续 6 次通过，第 7 次前 43。**条件性**：10 次无 43 受驱动/WUDF 限制 |
+| 效率 | ★★☆☆☆ | ★★★★☆ | 属性网格一次调用读全；确定性靶标 12 行约 2.3s、500 行约 38.6s。**条件性**：CCW 39 行约 40s 为旧实现数据，新实现未在真实 CCW 复跑 |
 | API 设计 | ★★★★☆ | ★★★★☆ | 参数/错误模型一致；VS-015 坐标偏移仍建议走语义路径 |
 
 **新的一句话结论**：
@@ -159,25 +159,31 @@ CCW 的“属性”面板结构：`PropertyGrid` 是一个 `Table`，每个属�
 | 项 | 结果 | 证据 |
 | --- | --- | --- |
 | 单次 VDD 挂载 → UiTarget 启动/放置 → 截图 → 读树 → stop | **通过** | ensure 4256ms；launch 1890ms 且 `placed=true`；capture 4911ms；tree 35 节点；stop 772ms；PnP `OK` |
-| 同 daemon 连续挂载/卸载 | **5 次通过，第 6 次前 WUDF host 崩溃** | 日志 `error=1291`（承载设备的驱动程序进程已终止）→ 43；不是 VSP 计数逻辑 |
-| 43 恢复后冷启动 | **通过** | `--recover-display` 恢复后单次冷启动：ensure 4380ms、launch 1874ms、capture 4976ms、stop 426ms，PnP `OK` |
+| 同 daemon 连续挂载/卸载 | **6 次通过，第 7 次前 WUDF host 崩溃** | 100% DPI 下 cycle 0–5 全部 ensure/launch/capture/tree/release 成功；cycle 5 后 PnP `Error`（43）；日志 `error=1291` |
+| 43 恢复后冷启动 | **通过** | 43 时 `ensure_display` 630ms 返回 `E_VDD_DEVICE`（不挂起）；`--recover-display` 恢复 `OK` 后冷启动通过 |
 | `capture_screen` 丢屏快速失败 | **通过（Debug 可控注入）** | `wait_for_display_ms=0` 11ms 返回 `E_DISPLAY_LOST`；`wait=1000` 5ms；删除测试标记后截图恢复，PnP `OK` |
-| CCW 12 行 Custom 属性网格 | **未完成** | Add Device 流程在物理屏遮挡和 VDD 上均未成功加入设备（VDD 尝试还触发 43，已恢复）；`reveal-grid` 靶标已覆盖逐行选中逻辑 |
+| CCW 12 行 Custom 属性网格 | **未完成** | Add Device 流程在物理屏遮挡和 VDD 上均未成功加入设备；CCW 新建项目在 100% DPI 下仍受自身 UI/焦点问题阻塞 |
+
+### 5.2 2026-12-06 产品化补充（本机，允许临时改缩放）
+
+| 项 | 结果 | 证据 |
+| --- | --- | --- |
+| `read_property_grid` 500 行 | **通过** | `reveal-grid --rows=500`：`row_count=500`、`truncated=false`、Prop1…Prop500 无缺失，约 38.6s；`row_start=480` 返回 Prop481…Prop500 |
+| DPI 矩阵 100/125/150/175/200% | **通过** | DPI 96/120/144/168/192；Submit 按钮 bounds 随缩放变化；bounds 中心 `click(channel=input)` 均命中 `Submit`，`verified=true`，点击回执文件生成；结束后恢复 175% |
+| `IVddIo` 测试缝 | **通过** | 注入卡死 IOCTL：调用有界返回、`IsFaulted=true`、`LastIoError=258`；故障后 `Update` 不再发起 IOCTL；2 个单测通过 |
+| VDD 43 错误边界 | **通过** | 43 状态下 `ensure_display` 630ms 返回 `E_VDD_DEVICE`；`--recover-display` 恢复 `OK`；恢复后单次冷启动通过 |
+| 确定性 500 行滚动 | **通过** | 自动 ScrollPattern 从顶部逐页累计；页数/值写入 `row_select_autoscroll_pages`；超出页返回 `row_start` 切片 |
 
 ### 仍未完成
 
 | 项 | 原因 / 后续 |
 | --- | --- |
-| 连续 10 次挂载/卸载无 43 | 重启后同 daemon 连续 5 次通过；第 6 次前 WUDF host 崩溃（error=1291）→ 43；本机无法完成 10 次 |
-| 本机 VDD 当前状态 | 43 后 `--recover-display` 已恢复为 `OK`；连续挂载/卸载仍会在第 5–6 次触发 WUDF host 崩溃（error=1291） |
+| 连续 10 次挂载/卸载无 43 | 100% DPI 下同 daemon 连续 6 次通过；第 7 次前 WUDF host 崩溃（error=1291）→ 43；本机驱动/环境边界 |
+| 本机 VDD 当前状态 | 43 后 `--recover-display` 已恢复为 `OK`；当前 DPI 已恢复 175% |
 | CCW 安装器全流程重装 | 只验证了启动、读树、点击取消，未完成语言/许可/路径/组件选择，避免改动已安装 CCW |
-| CCW 12 行 Custom 属性网格 | Add Device 流程未能把设备加入项目（物理屏遮挡/VDD 也失败）；`reveal-grid` 靶标已覆盖逐行选中逻辑 |
-| Windows 11 打包版 Notepad `place=true` | 已新增自动 `ensure_on_display` 回退；物理屏 `place=true` 通过，虚拟屏失败场景待复测 |
-| 可控 IOCTL 卡死注入 | 已观察真实 IOCTL 超时/43，未做故障注入 |
-| VS-015 坐标偏移根因 | 需同一时刻采集截图+UIA bounds，覆盖 100%/175% DPI |
-| VS-010 CCW 实机复跑 | 命中判定与靶标回归已修复；CCW 项目创建流程未成功加入设备，12 行 `Custom` 行待复跑 |
-| `read_property_grid` 大网格 | 确定性靶标 12 行约 2.3s；500 行自动滚动尚未实现，当前返回 `row_select_scroll_required`/`row_select_out_of_window` |
-| 175% DPI | 仍未执行；需要临时改系统缩放或目标机 |
+| CCW 12 行 Custom 属性网格 | CCW 新建项目/Add Device 流程仍受自身 UI 与焦点问题阻塞；`real-property-grid` 30 行与 `reveal-grid` 500 行靶标覆盖读取链路 |
+| Windows 11 打包版 Notepad `place=true` | 已新增自动 `ensure_on_display` 回退；物理屏通过，混合 DPI + VDD 场景仍可能 `E_TARGET_OFFSCREEN` |
+| VS-015 坐标偏移根因 | DPI 矩阵已验证“UIA bounds → 输入点击”在 100%～200% 均命中；剩余风险是自绘控件/列分隔线，已用 `at=label/value` 与 `click_ref` 兜底 |
 
 ---
 
@@ -209,7 +215,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-doc-facts.ps1
 - `...\propgrid_real_test.py`（真实 WinForms PropertyGrid）
 - `...\place_test.py`（place=true 物理屏）
 - `...\capture_fast_test.py`（丢屏快速失败；本机 VDD 触发 43）
+- `...\dpi_matrix_test.py`（100/125/150/175/200% DPI 中心点击矩阵）
+- `...\reveal_grid_500b.py` / `...\reveal_grid_page_500.py`（500 行与 `row_start` 分页）
+- `...\vdd_cycles_v2.py` / `...\vdd_cold_once.py`（VDD 连续循环、43 后冷启动）
+- `...\ccw_props_retry.py`（CCW 新建项目/Add Device 复跑）
 - `tools/TestTool/targets/UiTarget`（`real-property-grid` / `reveal-grid` 模式）
+- `tests/VScreenPilot.Tests.Unit/VddIoFaultTests.cs`（`IVddIo` 故障注入单测）
 
 这些是临时验证脚本，不属于产品代码；关键场景应继续固化为正式集成测试。
 
@@ -231,7 +242,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-doc-facts.ps1
 
 | 编号 | 当前级别 | 缺口 |
 | --- | --- | --- |
-| VS-001 | L1+L2+L3，部分 L4 | 真实 CCW 25～39 行未在新实现上复跑 |
+| VS-001 | L1+L2+L3，部分 L4 | 真实 CCW 25～39 行未在新实现上复跑；500 行确定性靶标已通过 |
 | VS-002 | L1+L2+L4 | — |
 | VS-003 | L1+L4 | 输入工具仍需显式 `ensure_on_display`；读取路径已不要求 on-display |
 | VS-004 | L1+L2+L4 | — |
@@ -245,7 +256,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-doc-facts.ps1
 | VS-012 | L1+L3；locate 为部分 | locate 小字仍误读；verbatim 依赖 PaddleOCRSharp |
 | VS-013 | L1+L4 | — |
 | VS-014 | L1+L2+L4 | — |
-| VS-015 | L1+部分 L4 | 偏移根因与 175% DPI 未定位 |
+| VS-015 | L1+L4（100%～200% DPI 矩阵） | 自绘控件/列分隔线仍建议用 `at=label/value` 或 `click_ref` |
 | VS-016 | L1+L4 | — |
 | VS-017 | L1+L4 | — |
 | VS-018 | L1+L4 | — |

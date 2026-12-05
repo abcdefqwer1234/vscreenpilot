@@ -12,6 +12,8 @@
 - `capture_screen` 新增 `wait_for_display_ms`（默认 0）：已有显示丢失时快速返回 `E_DISPLAY_LOST`；正数最多等待自愈。
 - Debug 构建新增 `VSP_TEST_MODE=1` + `vsp-test-display-lost.flag` 可控丢屏注入，用于验证 `capture_screen` 快速失败；Release 构建不编译该钩子。
 - `read_property_grid` 新增 `reveal=auto|never`：auto 逐行选中读取值，never 完全不注入输入；`read_table(mode=label_value)` 固定 never。
+- `read_property_grid` 新增 UIA `ScrollPattern` 自动滚动：请求页超出已实现行时从顶部逐页累计（500 行靶标通过），返回 `row_select_autoscroll_pages`；达到上限返回 `row_select_autoscroll_incomplete`。
+- 新增 `IVddIo` 测试缝：可注入卡死/超时 IOCTL，单测验证调用有界、`IsFaulted`/`LastIoError` 正确，故障后心跳不再发起 IOCTL。
 - `launch_or_place_app(place=true)` 放置失败时自动尝试一次 `ensure_on_display`（同完整性目标），成功返回 `placement_fallback=ensure_on_display` 警告。
 
 ### Changed
@@ -48,10 +50,12 @@
 - watchdog 退出保留 dead registry 的 `last_exit`；诊断视图使用真实 `Elevated` 和 display mode/state/ready。
 - physical 模式下 `channel=input` 点击不再因 `_cursorGuard` 为空抛 `NullReferenceException`；光标护栏回调改为空安全。
 - `read_property_grid` 对 WinForms PropertyGrid 逐行选中以读取值编辑框，返回 `source=row-select`；空值/分类行明确 `value_empty`，不再需要外部脚本逐行 `Ctrl+C`。
-- `read_property_grid` 工具超时与 `run_actions` 单步默认超时提升到 60s，避免 25–39 行属性网格在批次中误报 `E_TIMEOUT`。
+- `read_property_grid` 工具超时与 `run_actions` 单步默认超时提升到 60s，避免 25–39 行属性网格在批次中误报 `E_TIMEOUT`；工具自身超时提升到 120s，覆盖 500 行读取。
 - `read_property_grid` 逐行选中前检查 UIPI、交互桌面、前台获取与点遮挡；失败返回 `row_select_skipped_uipi`/`row_select_foreground_failed`/`row_select_occluded`，不再盲点其他窗口。
 - `read_property_grid` 注入期间暂停光标/焦点护栏；`freshness=stable` 与 `row-select` 同时使用时不再丢值（返回 `stable=false` + `stable_skipped_after_row_select`）。
-- `read_property_grid` 在 provider 只实现可视行时返回 `row_select_scroll_required`/`row_select_out_of_window` 告警，明确尚未自动滚动。
+- `read_property_grid` 自动排除 ListView 列头（`Header/HeaderItem`、`SysHeader32`、列头区域文本）与滚动条内部 Button/Thumb，避免把“第一列”当成属性行。
+- `read_property_grid` 在行选中前判断点击点是否落在窗口/网格可见区；不可见时先 `ScrollItem.ScrollIntoView`，修复 40 行以上跨视口读取时的 `row_select_out_of_window`。
+- `read_property_grid` 在 provider 只实现可视行时自动滚动；仍无法前进时返回 `row_select_autoscroll_incomplete`/`row_select_out_of_window` 告警。
 
 ---
 

@@ -243,7 +243,7 @@ PVc Project/PV800_App1.cha：35258 字节，LastWriteTime 2026-12-01 18:58:58（
 
 | 编号 | 复核状态 | 验证级别 | 说明 |
 | --- | --- | --- | --- |
-| VS-001 | 已修复 | L1+L2+L3，部分 L4 | 真实 CCW 25～39 行待复跑 |
+| VS-001 | 已修复 | L1+L2+L3，部分 L4 | 500 行靶标通过；真实 CCW 25～39 行待复跑 |
 | VS-002 | 已修复 | L1+L2+L4 | — |
 | VS-003 | 已修复 | L1+L4 | 输入工具仍需显式归位；读取路径已不要求 on-display |
 | VS-004 | 已修复 | L1+L2+L4 | — |
@@ -257,7 +257,7 @@ PVc Project/PV800_App1.cha：35258 字节，LastWriteTime 2026-12-01 18:58:58（
 | VS-012 | 部分/替代修复 | L1+L3 | locate 仍误读；verbatim 依赖 PaddleOCRSharp |
 | VS-013 | 已修复 | L1+L4 | `read_element` 一次读全状态 |
 | VS-014 | 已修复 | L1+L2+L4 | `run_actions` 支持读取步骤与 `as`/`collect` |
-| VS-015 | 部分修复 | L1+部分 L4 | 偏移根因与 175% DPI 未定位 |
+| VS-015 | 已修复（DPI 矩阵） | L1+L4 | 100%～200% 中心点击均命中；自绘控件建议语义点击 |
 | VS-016 | 已修复 | L1+L4 | `keys` 数组/`sequence`/`hold_ms` |
 | VS-017 | 已修复 | L1+L4 | 默认 `close_on_release=false` |
 | VS-018 | 已修复 | L1+L4 | stop 前归位主屏 |
