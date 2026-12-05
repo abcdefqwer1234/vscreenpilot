@@ -19,6 +19,7 @@ tools/TestTool/
     baselines.mjs
   targets/
     UiTarget/          # 确定性 WinForms 靶标
+  verification/        # 手动硬件/DPI/VDD/属性网格验证（见 README）
   results/             # 运行产物，gitignore，测试后清理
   fixtures/            # 运行期生成，gitignore，测试后清理
   .tmp/                # 运行期生成，gitignore，测试后清理
