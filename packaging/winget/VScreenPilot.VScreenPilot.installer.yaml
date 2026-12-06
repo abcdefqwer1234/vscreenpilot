@@ -1,20 +1,20 @@
 # winget installer manifest: Inno Setup, per-user, no administrator required.
 # InstallerSha256 is backfilled by scripts/update-winget.ps1 in the release workflow.
 PackageIdentifier: VScreenPilot.VScreenPilot
-PackageVersion: 0.4.0
+PackageVersion: 0.5.0
 InstallerLocale: en-US
 InstallerType: inno
 Scope: user
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/abcdefqwer1234/vscreenpilot/releases/download/v0.4.0/VScreenPilot-Setup-0.4.0.exe
+    InstallerUrl: https://github.com/abcdefqwer1234/vscreenpilot/releases/download/v0.5.0/VScreenPilot-Setup-0.5.0.exe
     InstallerSha256: 2FE3431D83CF61A3BDCE7979105D7B22C571492B7D7476F32F81AA7779708194
     InstallerSwitches:
       Silent: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
       SilentWithProgress: /SILENT /SUPPRESSMSGBOXES /NORESTART /SP-
     AppsAndFeaturesEntries:
       - DisplayName: VScreenPilot
-        DisplayVersion: 0.4.0
+        DisplayVersion: 0.5.0
         Publisher: VScreenPilot
 ManifestType: installer
 ManifestVersion: 1.6.0

@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $false)]
-    [string]$Path = "artifacts/release/v0.4.0/server"
+    [string]$Path = "artifacts/release/v0.5.0/server"
 )
 
 $ErrorActionPreference = "Stop"

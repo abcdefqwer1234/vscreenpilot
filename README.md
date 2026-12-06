@@ -1,4 +1,4 @@
-﻿# VScreenPilot
+# VScreenPilot
 
 把 Windows 桌面应用放到一块**用完即走、看不见的虚拟屏**上，让 AI 通过 MCP 工具完成截图、点击、输入、语义定位和结果验证。你在主屏继续工作，它不抢鼠标、不挡窗口、不误点你的桌面。
 
@@ -11,8 +11,8 @@
 - 共享实例与 as-built 细节见 [`技术文档.md`](技术文档.md)；版本变更与错误目录见 [`CHANGELOG.md`](CHANGELOG.md)、[`docs/errors.md`](docs/errors.md)；验收状态与已知限制见技术文档 §15.7、§13.6。
 - 早期 Word/CCW、PPT 审计与 CCW 实机结论已并入 [`技术文档.md`](技术文档.md) §17.6；原始报告可从 git 历史追溯。
 
-> 版本 0.4.0（2026-11-27）。这是 **0.x 技术预览**：工具名与参数已按契约冻结，但 0.x 阶段仍可能做不兼容调整；升级前请看 [CHANGELOG](CHANGELOG.md)。
-> 0.4.0 的 as-built 以 [技术文档.md](技术文档.md) 为唯一事实源；0.1.0 的实现细节查 git 历史。需求契约见 [需求文件.md](需求文件.md)，文档总索引见 [docs/README.md](docs/README.md)。
+> 版本 0.5.0（2026-12-06）。这是 **0.x 技术预览**：工具名与参数已按契约冻结，但 0.x 阶段仍可能做不兼容调整；升级前请看 [CHANGELOG](CHANGELOG.md)。
+> 0.5.0 的 as-built 以 [技术文档.md](技术文档.md) 为唯一事实源；0.1.0 的实现细节查 git 历史。需求契约见 [需求文件.md](需求文件.md)，文档总索引见 [docs/README.md](docs/README.md)。
 
 ---
 
@@ -144,7 +144,7 @@ winget install --id Parsec.ParsecVDD -e --accept-package-agreements --accept-sou
 
 ### 方式 A：安装版（推荐）
 
-从 Releases 下载 `VScreenPilot-Setup-0.4.0.exe` 并双击安装：
+从 Releases 下载 `VScreenPilot-Setup-0.5.0.exe` 并双击安装：
 
 - 安装到 `%LOCALAPPDATA%\Programs\VScreenPilot`，**per-user，不需要管理员**；
 - 可选加入当前用户 `PATH`（默认勾选），之后可直接运行 `vscreenpilot --doctor`；
@@ -155,9 +155,9 @@ winget install --id Parsec.ParsecVDD -e --accept-package-agreements --accept-sou
 
 ### 方式 B：绿色版
 
-下载 `VScreenPilot-win-x64-v0.4.0.zip`，解压到固定目录（如 `C:\Tools\VScreenPilot`），直接运行 `VScreenPilot.exe`。
+下载 `VScreenPilot-win-x64-v0.5.0.zip`，解压到固定目录（如 `C:\Tools\VScreenPilot`），直接运行 `VScreenPilot.exe`。
 
-zip 内含 exe、`LICENSE`、`THIRD-PARTY-NOTICES.md`、`README.md`；`.pdb` 在单独的 `VScreenPilot-symbols-v0.4.0.zip`，普通用户不需要。
+zip 内含 exe、`LICENSE`、`THIRD-PARTY-NOTICES.md`、`README.md`；`.pdb` 在单独的 `VScreenPilot-symbols-v0.5.0.zip`，普通用户不需要。
 
 ### 方式 C：winget（版本可能滞后于 GitHub Releases）
 
@@ -165,12 +165,12 @@ zip 内含 exe、`LICENSE`、`THIRD-PARTY-NOTICES.md`、`README.md`；`.pdb` 在
 winget install --id VScreenPilot.VScreenPilot -e
 ```
 
-当前清单已随 0.4.0 同步；winget 仓库审核/同步可能稍晚于 GitHub Releases，未看到新版本时请用方式 A 或 B。winget 安装的就是 per-user 安装包，卸载、升级走 winget 或“设置 → 应用”。
+当前清单已随 0.5.0 同步；winget 仓库审核/同步可能稍晚于 GitHub Releases，未看到新版本时请用方式 A 或 B。winget 安装的就是 per-user 安装包，卸载、升级走 winget 或“设置 → 应用”。
 
 ### 从源码构建
 
 ```powershell
-.\scripts\release.ps1 -Version 0.4.0
+.\scripts\release.ps1 -Version 0.5.0
 ```
 
 一次生成绿色 zip、安装包和 symbols zip。

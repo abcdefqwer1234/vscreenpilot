@@ -1,8 +1,10 @@
 # Changelog
 
-## 未发布 — CCW 安装实测修复
+## 0.5.0 — 2026-12-06（CCW 安装实测 + 感知/窗口/批处理）
 
-### Added
+### CCW 安装实测修复
+
+#### Added
 
 - 新增 `ensure_display`：显式挂载/修复显示；`get_environment` 改为只读，不再隐式挂屏或做 IOCTL。
 - 新增 `VSP_DISPLAY_MODE=virtual|physical|auto`：`physical` 直接操作主屏工作区（`isolation=none`），`auto` 需 `VSP_ALLOW_PHYSICAL_FALLBACK=1`。
@@ -17,7 +19,7 @@
 - 新增 `IVddIo` 测试缝：可注入卡死/超时 IOCTL，单测验证调用有界、`IsFaulted`/`LastIoError` 正确，故障后心跳不再发起 IOCTL。
 - `launch_or_place_app(place=true)` 放置失败时自动尝试一次 `ensure_on_display`（同完整性目标），成功返回 `placement_fallback=ensure_on_display` 警告。
 
-### Changed
+#### Changed
 
 - `VddIo` 所有 IOCTL 有界：超时后不再执行无界 `GetOverlappedResult(..., true)`，改为后台收尾；`VddDevice.Dispose` 不再等待 `_ioGate`。
 - `CmProbFailedPostStart` 修正为 43，新增 `CmProbFailedStart=10`；`E_DRIVER` 拆分为可行动的显示/驱动错误。
@@ -34,7 +36,7 @@
 - `read_property_grid` 标记为非只读工具（`readOnly=false`、`mutates=true`）；只读会话自动补 `reveal=never`，嵌套 `run_actions` 需显式传 `reveal=never`。
 - `ElementValueReader` 在 MSAA/Win32 按点读取前检查点是否仍在目标窗口；被遮挡时返回 `point_occluded`，避免读到遮挡窗口文本。
 
-### Fixed
+#### Fixed
 
 - `--recover-display` 改为异步读取 `pnputil` 输出，避免输出管道填满导致 `WaitForExit` 超时失效。
 - broker 默认只接受与自身同路径的 `VScreenPilot.exe`；`dotnet` 宿主需 `VSP_BROKER_ALLOW_DOTNET=1`。
@@ -58,11 +60,9 @@
 - `read_property_grid` 在行选中前判断点击点是否落在窗口/网格可见区；不可见时先 `ScrollItem.ScrollIntoView`，修复 40 行以上跨视口读取时的 `row_select_out_of_window`。
 - `read_property_grid` 在 provider 只实现可视行时自动滚动；仍无法前进时返回 `row_select_autoscroll_incomplete`/`row_select_out_of_window` 告警。
 
----
+### 感知/窗口/批处理改造
 
-## 未发布 — 感知/窗口/批处理改造
-
-### Added
+#### Added
 
 - 新增 `read_element`：一次返回 value/text/help_text/item_status、toggle/selected/expanded、enabled/visible/offscreen、focus、patterns、source/confidence、bounds，并支持 `freshness=live|stable`。
 - 新增统一值读取链：UIA Text/Value/Legacy/属性 → MSAA `accValue`/`accDescription` → Win32 `WM_GETTEXT` → 剪贴板/OCR（显式允许时）；失败返回 `E_VALUE_UNREADABLE` + `tried[]`。
@@ -100,13 +100,13 @@
 - `find_element(within)` 的 `freshness` 使用非缓存读取；`include_values` 支持 MSAA；`backend=msaa` 与 `within` 组合明确返回 `E_INVALID_ARG`。
 - takeover 使用请求的 `ownership`；`ephemeral` 接管已有窗口也会在断开关闭。
 
-### Changed
+#### Changed
 
 - `get_element_text` 改用统一值读取链；密码控件不返回值，也不会走剪贴板/OCR。
 - `find_element`/`read_table`/`get_ui_tree` 的语义读取不再强制窗口在虚拟屏上；截图/OCR/坐标/键盘/剪贴板仍要求 on-display。
 - `ArgumentValidator` 对范围/枚举/类型分别生成可行动错误消息（如 “不能小于/大于”）。
 
-### Docs
+#### Docs
 
 - 文档收敛：`技术文档.md` 成为唯一 as-built 事实源；补齐 9 个新工具契约、`for_each`/`item_as`/`collect`、`label_value`、所有权状态机、统一值读取链与 RootSelector。
 - 已完成的改造方案、进一步修复方案、`docs/架构说明.md`、`docs/架构规则.md`、`docs/2026-11-剩余任务与Issue复核.md` 与 `docs/audit/` 历史报告已提炼进 `技术文档.md` §14.4、§15.2、§15.7、§17.5、§17.6 后删除。

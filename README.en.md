@@ -1,4 +1,4 @@
-﻿# VScreenPilot
+# VScreenPilot
 
 Run Windows desktop apps on a **throwaway virtual display** so an AI agent can screenshot, click,
 type, locate elements and verify results — without stealing your cursor or covering your desktop.
@@ -13,7 +13,7 @@ type, locate elements and verify results — without stealing your cursor or cov
   falls back to an in-process daemon); later processes join as thin proxies over a named pipe.
 - CLI companion: `VScreenPilot.exe --cli env|snapshot|screen|status|stop`.
 
-> Version 0.4.0 (2026-11-27). This is a **0.x technical preview**: tool names and parameters are
+> Version 0.5.0 (2026-12-06). This is a **0.x technical preview**: tool names and parameters are
 > frozen by contract, but 0.x may still contain breaking changes; read
 > [CHANGELOG.md](CHANGELOG.md) before upgrading. For as-built details see
 > [技术文档.md](技术文档.md); the documentation index is [docs/README.md](docs/README.md);
@@ -29,14 +29,14 @@ type, locate elements and verify results — without stealing your cursor or cov
 
 ## Install
 
-**Installer (recommended).** Download `VScreenPilot-Setup-0.4.0.exe` from Releases and run it.
+**Installer (recommended).** Download `VScreenPilot-Setup-0.5.0.exe` from Releases and run it.
 It installs per-user to `%LOCALAPPDATA%\Programs\VScreenPilot` (no administrator prompt) and can add
 that folder to the current user `PATH`. Silent install:
-`VScreenPilot-Setup-0.4.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`.
+`VScreenPilot-Setup-0.5.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`.
 The installer is not code-signed yet; verify the SHA256 from the release before running.
 
-**Portable.** Download `VScreenPilot-win-x64-v0.4.0.zip`, extract it to a stable folder and run
-`VScreenPilot.exe`. Symbols ship separately as `VScreenPilot-symbols-v0.4.0.zip`.
+**Portable.** Download `VScreenPilot-win-x64-v0.5.0.zip`, extract it to a stable folder and run
+`VScreenPilot.exe`. Symbols ship separately as `VScreenPilot-symbols-v0.5.0.zip`.
 
 **winget** (may lag behind GitHub Releases):
 
@@ -47,7 +47,7 @@ winget install --id VScreenPilot.VScreenPilot -e
 From source:
 
 ```powershell
-.\scripts\release.ps1 -Version 0.4.0   # portable zip + installer + symbols
+.\scripts\release.ps1 -Version 0.5.0   # portable zip + installer + symbols
 ```
 
 ## MCP client configuration
