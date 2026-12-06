@@ -8,7 +8,7 @@ Scope: user
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/abcdefqwer1234/vscreenpilot/releases/download/v0.5.0/VScreenPilot-Setup-0.5.0.exe
-    InstallerSha256: 2FE3431D83CF61A3BDCE7979105D7B22C571492B7D7476F32F81AA7779708194
+    InstallerSha256: FE82835399CC0AE31C633CCB013C66CB3DF4EDCA90A6CBF69258D8E7C6824640
     InstallerSwitches:
       Silent: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
       SilentWithProgress: /SILENT /SUPPRESSMSGBOXES /NORESTART /SP-
