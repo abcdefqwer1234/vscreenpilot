@@ -110,8 +110,14 @@
 
 - 文档收敛：`技术文档.md` 成为唯一 as-built 事实源；补齐 9 个新工具契约、`for_each`/`item_as`/`collect`、`label_value`、所有权状态机、统一值读取链与 RootSelector。
 - 已完成的改造方案、进一步修复方案、`docs/架构说明.md`、`docs/架构规则.md`、`docs/2026-11-剩余任务与Issue复核.md` 与 `docs/audit/` 历史报告已提炼进 `技术文档.md` §14.4、§15.2、§15.7、§17.5、§17.6 后删除。
-- `docs/README.md` 重写为当前索引，并在“已退役文档”表记录删除去向；README、CONTRIBUTING、需求文件、发布手册中的工具数与链接同步为 40。
+- `docs/README.md` 重写为当前索引，并在“已退役文档”表记录删除去向；README、CONTRIBUTING、需求文件、发布手册中的工具数与链接同步为 41。
 - 已删除文档的原文可在 git 历史中查看；本文件历史段中的 `docs/audit/*` 路径只表示当时的归档位置，不再指向现存文件。
+
+#### Known limitations
+
+- 同 daemon 连续 VDD 挂载/卸载在本机测试中第 7 次前可能触发 WUDF `error=1291` → 设备 43；产品侧保证快速失败（`E_VDD_DEVICE`）与 `--recover-display` 恢复，不保证第 7 次仍成功。
+- CCW 12 行 Custom 属性网格未取得含 PanelView 800 设备的有效工程样本；覆盖以真实 CCW 30 行网格与 500 行确定性靶标为准。
+- `reveal=auto` 跨视口读取时，被遮挡行可能返回 `row_select_reveal_partial`；大网格建议按 `row_start` 分页或用 `reveal=never` 读标签。
 
 ## 0.4.0 — 2026-11-27（issues I-01 ~ I-14 修复批次）
 
