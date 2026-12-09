@@ -5,7 +5,7 @@ namespace VScreenPilot.Views;
 
 /// <summary>
 /// `get_environment` 的领域视图。Server 会在编码后补顶层 `client_id` 与 `screen_lease`。
-/// 字段顺序按旧实现的拼装顺序声明，保证 text 逐字节稳定。
+/// 字段顺序按已冻结的输出顺序声明，保证 text 逐字节稳定。
 /// </summary>
 public sealed record EnvironmentView
 {
@@ -219,7 +219,7 @@ public sealed record ModeView(
     [property: JsonPropertyName("width")] int Width,
     [property: JsonPropertyName("height")] int Height);
 
-/// <summary>主屏。找不到主屏时所有字段为 null，序列化为 `{}`（与旧实现一致）。</summary>
+/// <summary>主屏。找不到主屏时所有字段为 null，序列化为 `{}`，保持输出稳定。</summary>
 public sealed record PrimaryView
 {
     [JsonPropertyName("device")]

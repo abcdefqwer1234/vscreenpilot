@@ -11,7 +11,7 @@ public sealed record BoundsView(
 
 /// <summary>
 /// UIA 元素视图：同时覆盖完整与 compact 两种形状；compact 时省略诊断字段，
-/// 并按旧实现只在 false/true 时输出 enabled/offscreen。
+/// 并只在 false/true 时输出 enabled/offscreen。
 /// </summary>
 public sealed record ElementView(
     [property: JsonPropertyName("runtime_id")]

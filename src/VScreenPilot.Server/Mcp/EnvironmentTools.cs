@@ -96,7 +96,7 @@ internal sealed class EnvironmentTools
                 : onDirty == "abort" ? "on_dirty_abort" : "requested";
         }
 
-        // 成功释放后把屏幕租约还给下一个客户端；finally 不再重复调用（幂等）。
+        // 成功释放后把屏幕租约还给下一个客户端；finally 不重复调用（幂等）。
         _environment.ReleaseLease(clientId);
         JsonObject lease = _environment.DescribeLease();
         bool leaseHeld = lease["held"]?.GetValue<bool>() == true;

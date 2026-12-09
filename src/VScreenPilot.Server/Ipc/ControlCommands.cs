@@ -236,6 +236,19 @@ internal sealed class ControlCommands
         return result;
     }
 
+    internal JsonObject HostExit(JsonObject request)
+    {
+        string clientId = request["client_id"]?.GetValue<string>() ?? string.Empty;
+        int proxyPid = GetInt(request, "proxy_pid", 0);
+        bool accepted = _host._onHostExit?.Invoke(clientId, proxyPid) == true;
+
+        return new JsonObject
+        {
+            ["accepted"] = accepted,
+            ["client_id"] = clientId,
+        };
+    }
+
     internal JsonObject Stop(bool force, out bool shutdownRequested)
     {
         if (!force && _host._control.ActiveClientCount > 0)

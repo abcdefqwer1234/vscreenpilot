@@ -101,7 +101,7 @@ internal sealed class SessionManager : IDisposable
     internal WindowPositionGuard PositionGuard = null!;
     internal ScreenCaptureService _capture = null!;
     internal CursorGuard? _cursorGuard;
-    // 每调用一个异步流：并发工具不会互相清掉取消令牌（旧实现是单个字段）。
+    // 每调用一个异步流：并发工具不会互相清掉取消令牌。
     internal readonly AsyncLocal<CancellationTokenSource?> _cancellation = new();
     internal long _epoch;
 

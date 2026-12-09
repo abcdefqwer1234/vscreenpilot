@@ -16,7 +16,7 @@ internal sealed record ScriptRunContext(
 
 /// <summary>
 /// PowerShell 脚本执行：临时目录 + UTF-8 BOM、危险命令黑名单、输出 64KB 截断、
-/// 超时/取消时杀掉整棵进程树。行为与旧 `SessionManager.Script.cs` 一致。
+/// 超时/取消时杀掉整棵进程树。行为与 `SessionManager.Script.cs` 保持一致。
 /// </summary>
 internal sealed class ScriptRunner
 {

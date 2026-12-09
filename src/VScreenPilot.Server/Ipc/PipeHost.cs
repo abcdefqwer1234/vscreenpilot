@@ -13,7 +13,7 @@ namespace VScreenPilot.Ipc;
 
 /// <summary>
 /// 首个进程内的 MCP 管道监听：每个连接一个独立 McpTransport（独立 client_id），
-/// 共享同一个 SessionManager。这样第二个 MCP 客户端不再撞全局互斥体。
+/// 共享同一个 SessionManager。这样第二个 MCP 客户端不会撞全局互斥体。
 /// </summary>
 internal sealed class PipeHost : IDisposable
 {
@@ -72,7 +72,7 @@ internal sealed class PipeHost : IDisposable
                 NamedPipeServerStream connection = pipe;
                 pipe = null;
 
-                // 先占槽位再回到监听：握手不再阻塞 accept，也避免并发握手
+                // 先占槽位再回到监听：握手不阻塞 accept，也避免并发握手
                 // 同时通过“未超限”检查。
                 int slot = Interlocked.Increment(ref _activeClients);
 
@@ -266,7 +266,7 @@ internal sealed class PipeHost : IDisposable
                 client.IncludeAllApps)
             {
                 // 握手阶段已经拿到 allow_script / allow_unsafe_script / app_allowlist /
-                // proxy_pid / version；不再压缩成 5 字段残缺副本。
+                // proxy_pid / version；不压缩成 5 字段残缺副本。
                 Context = client,
             },
             Trace = _trace,

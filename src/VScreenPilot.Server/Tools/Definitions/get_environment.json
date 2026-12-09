@@ -120,7 +120,7 @@
   "timeoutMs": 20000,
   "policy": {
     "mutates": false,
-    "lease": "EnsureOption",
+    "lease": "None",
     "sessionRead": true,
     "sessionWrite": false,
     "bypassWriteLock": false,

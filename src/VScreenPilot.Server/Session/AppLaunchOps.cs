@@ -87,9 +87,13 @@ internal sealed class AppLaunchOps
                 stage: "validate");
         }
 
+        // 接管类目标（window/pid/hwnd）默认 attached；只有真正由 VSP 启动的新实例才 ephemeral。
+        bool attachByTarget =
+            !string.IsNullOrWhiteSpace(windowTitle) || pid is not null || request.Hwnd is not null;
         string ownership = ResolveOwnership(
-            request.Options.Ownership, request.Options.AttachOnly, lifecycle);
-        string closePolicy = ResolveClosePolicy(request.Options.ClosePolicy, ownership);
+            request.Options.Ownership, request.Options.AttachOnly, lifecycle, attachByTarget);
+        string closePolicy = ResolveClosePolicy(
+            request.Options.ClosePolicy, request.Options.CloseOnRelease, ownership);
         bool detached = lifecycle == "detached" || ownership == "detached";
 
         long? hwnd = request.Hwnd;
@@ -113,6 +117,8 @@ internal sealed class AppLaunchOps
             AttachOnly = request.Options.AttachOnly,
             Ownership = ownership,
             ClosePolicy = closePolicy,
+            OwnershipExplicit = !string.IsNullOrWhiteSpace(request.Options.Ownership),
+            ClosePolicyExplicit = !string.IsNullOrWhiteSpace(request.Options.ClosePolicy),
             PositionGuardTtlMs = request.Options.PositionGuardTtlMs,
             RequestedCloseOnRelease = request.Options.CloseOnRelease,
             UserForeground = WindowManager.GetForegroundWindow(),
@@ -138,7 +144,7 @@ internal sealed class AppLaunchOps
         }
 
         // 无窗口是合法结果：控制台/启动器/静默安装器本来就没有主窗口。
-        // 以前这里会杀进程树并抛 E_WINDOW_TIMEOUT，既误判又破坏长任务。
+        // 不杀进程树、不把无窗口当失败：长任务（安装、构建）不能因为没等到窗口被杀。
         if (s.Window is null)
         {
             return BuildNoWindowView(s);
@@ -342,6 +348,7 @@ internal sealed class AppLaunchOps
                     s.ExitCode = s.Alive ? null : TryExitCode(running);
                     s.CloseOnRelease = false;
                     s.Dedicated = false;
+                    ApplyCleanupDefaults(s, vspOwned: false);
                     s.Warnings.Add(s.OnNoWindow == "kill"
                         ? "进程已在运行且没有可见主窗口；为免误杀既有进程，未执行 on_no_window=kill。"
                         : "进程已在运行但没有可见主窗口；已保留进程。");
@@ -350,6 +357,7 @@ internal sealed class AppLaunchOps
             }
 
             s.Dedicated = false;
+            ApplyCleanupDefaults(s, vspOwned: false);
         }
         else
         {
@@ -399,6 +407,7 @@ internal sealed class AppLaunchOps
                 s.Alive = AppTermination.IsProcessAlive(processId);
                 s.CloseOnRelease = false;
                 s.Dedicated = false;
+                ApplyCleanupDefaults(s, vspOwned: false);
 
                 if (s.Alive && s.OnNoWindow == "kill")
                 {
@@ -419,14 +428,50 @@ internal sealed class AppLaunchOps
 
             s.CloseOnRelease = true;
             s.Dedicated = true;
+            ApplyCleanupDefaults(s, vspOwned: true);
         }
     }
 
 
     internal static string ResolveOwnership(
-        string? ownership, bool attachOnly, string lifecycle) =>
+        string? ownership, bool attachOnly, string lifecycle, bool attachByTarget = false) =>
         NormalizeOwnership(ownership) ??
-        (attachOnly ? "attached" : lifecycle == "detached" ? "detached" : "managed");
+        (attachOnly ? "attached"
+            : lifecycle == "detached" ? "detached"
+            : attachByTarget ? "attached"
+            : "ephemeral");
+
+    /// <summary>
+    /// 根据“是否 VSP 新建的专用实例”落地默认 ownership/close_policy。
+    /// 接管/复用/无窗口保持 attached+never；显式参数仍优先。
+    /// </summary>
+    internal static void ApplyCleanupDefaults(LaunchState s, bool vspOwned)
+    {
+        if (!vspOwned || s.Detached || s.AttachOnly)
+        {
+            s.Ownership = s.Detached ? "detached" : "attached";
+            s.ClosePolicy = "never";
+            s.CloseOnRelease = false;
+            return;
+        }
+
+        if (!s.OwnershipExplicit)
+        {
+            s.Ownership = "ephemeral";
+        }
+
+        if (!s.ClosePolicyExplicit)
+        {
+            s.ClosePolicy = s.RequestedCloseOnRelease switch
+            {
+                true => "on_release",
+                false => "never",
+                null => s.Ownership == "ephemeral" ? "on_vsp_exit" : "never",
+            };
+        }
+
+        s.CloseOnRelease = s.ClosePolicy is "on_release" or "on_vsp_exit";
+    }
 
     internal static string? NormalizeOwnership(string? ownership)
     {
@@ -448,7 +493,7 @@ internal sealed class AppLaunchOps
         };
     }
 
-    internal static string ResolveClosePolicy(string? closePolicy, string ownership)
+    internal static string ResolveClosePolicy(string? closePolicy, bool? closeOnRelease, string ownership)
     {
         if (!string.IsNullOrWhiteSpace(closePolicy))
         {
@@ -456,16 +501,27 @@ internal sealed class AppLaunchOps
 
             return normalized switch
             {
-                "never" or "on_release" or "on_disconnect" or "on_daemon_exit" => normalized,
+                "never" or "on_release" or "on_disconnect" or "on_daemon_exit" or "on_vsp_exit" =>
+                    normalized,
                 _ => throw new ToolException(
                     "E_INVALID_ARG",
-                    $"close_policy 只能是 never/on_release/on_disconnect/on_daemon_exit（收到 {closePolicy}）",
+                    $"close_policy 只能是 never/on_release/on_disconnect/on_daemon_exit/on_vsp_exit（收到 {closePolicy}）",
                     retryable: false,
                     stage: "validate"),
             };
         }
 
-        return ownership == "ephemeral" ? "on_disconnect" : "never";
+        if (closeOnRelease == true)
+        {
+            return "on_release";
+        }
+
+        if (closeOnRelease == false)
+        {
+            return "never";
+        }
+
+        return ownership == "ephemeral" ? "on_vsp_exit" : "never";
     }
 
     internal void PresentWindow(LaunchState s)

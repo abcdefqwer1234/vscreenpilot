@@ -96,7 +96,7 @@ public sealed class WriteSchedulerTests
 
         await Task.Delay(30);
 
-        // 旧实现把毫秒当 ticks，held_ms 恒为 0。
+        // held_ms 必须按毫秒写入；把毫秒当 ticks 会恒为 0。
         Assert.True(scheduler.HeldMs >= 10, $"held_ms={scheduler.HeldMs}");
     }
 

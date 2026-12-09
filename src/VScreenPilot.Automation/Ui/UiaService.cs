@@ -393,7 +393,7 @@ internal sealed class UiaService : IDisposable
         TreeOps = new UiaTreeOps(this);
         TableOps = new UiaTableOps(this);
         // Native AOT 下 Interop.UIAutomationClient 的 coclass 构造函数不可用
-        // （ILC 报 invalid IL），改为直接 CoCreateInstance 再取 RCW。
+        // （ILC 报 invalid IL），因此直接 CoCreateInstance 再取 RCW。
         Guid clsid = ClsidCUIAutomation;
         Guid iid = IidIUIAutomation;
 

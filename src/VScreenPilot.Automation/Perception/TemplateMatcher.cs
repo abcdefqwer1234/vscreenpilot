@@ -85,7 +85,7 @@ internal static class TemplateMatcher
     }
 
     /// <summary>
-    /// 多尺度匹配：DPI/缩放变化时模板尺寸不再 1:1。
+    /// 多尺度匹配：DPI/缩放变化时模板尺寸不是 1:1。
     /// 每个尺度独立匹配，最后按 score 合并；命中结果带实际 scale。
     /// </summary>
     public static List<VisualMatch> MatchMultiScale(

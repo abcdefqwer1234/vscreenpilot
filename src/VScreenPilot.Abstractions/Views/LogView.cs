@@ -16,7 +16,7 @@ public sealed record LogView(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyList<LogEntryView>? FileEntries);
 
-/// <summary>单条日志。`client_id` 只在有值时出现（与旧实现一致）。</summary>
+/// <summary>单条日志。`client_id` 只在有值时出现，保持输出稳定。</summary>
 public sealed record LogEntryView(
     [property: JsonPropertyName("time")] string? Time,
     [property: JsonPropertyName("level")] string Level,

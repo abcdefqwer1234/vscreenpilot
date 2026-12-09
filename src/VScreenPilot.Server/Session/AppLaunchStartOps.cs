@@ -54,7 +54,7 @@ internal sealed class AppLaunchStartOps
             if (s.Window is null)
             {
                 // 没有窗口不是失败：控制台/启动器/静默安装器本来就没有主窗口。
-                // 关键：不再 KillProcessTree —— 长任务（安装、构建）不能因为"没等到窗口"被杀。
+                // 关键：不 KillProcessTree —— 长任务（安装、构建）不能因为"没等到窗口"被杀。
                 // 同时不提前加入 Job（否则 daemon 空闲退出会连坐），由 on_no_window 决定是否终止。
                 s.Alive = AppTermination.IsProcessAlive(processId);
                 s.CloseOnRelease = false;
@@ -90,11 +90,11 @@ internal sealed class AppLaunchStartOps
             s.HadRunningInstance,
             s.ExeName.Equals("msedge", StringComparison.OrdinalIgnoreCase));
 
-        // 调试对象默认不随 release/daemon 停止关闭；只有显式 close_on_release=true 才关闭。
-        if (s.RequestedCloseOnRelease != true)
-        {
-            s.CloseOnRelease = false;
-        }
+        // VSP 自己启动的专用调试实例默认 ephemeral：release/断开/daemon 退出时安全关闭。
+        // 复用已有进程、单实例回退接管、attach_only、detached 都保持 attached/never，
+        // 绝不能因为调用方传了 path 就关闭用户原有窗口。
+        bool vspOwned = s.Started && s.Dedicated && !s.AdoptedExisting;
+        AppLaunchOps.ApplyCleanupDefaults(s, vspOwned);
     }
 
     private bool ProbeRunningInstance(string launchPath)

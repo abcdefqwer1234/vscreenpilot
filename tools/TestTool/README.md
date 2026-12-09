@@ -62,7 +62,7 @@ node tools/TestTool/run-all.mjs --report
 
 ## 确定性属性网格靶标
 
-`UiTarget` 新增两个模式，用于不依赖 CCW 的属性网格回归：
+`UiTarget` 提供两个属性网格回归模式：
 
 ```powershell
 UiTarget.exe --mode=real-property-grid --rows=30

@@ -87,7 +87,7 @@ public sealed class ToolPolicyTests
         foreach (string name in new[]
                  {
                      "get_log", "find_element", "get_ui_tree", "get_element_text",
-                     "list_windows", "get_processes",
+                     "list_windows", "get_processes", "get_environment",
                  })
         {
             Assert.Equal(ScreenLeaseMode.None, tools[name].Policy.Lease);
@@ -97,7 +97,8 @@ public sealed class ToolPolicyTests
         Assert.False(tools["wait_for"].Policy.SessionRead);
         Assert.Equal(ScreenLeaseMode.WaitCondition, tools["wait_for"].Policy.Lease);
         Assert.Equal(ScreenLeaseMode.SnapshotOptions, tools["snapshot"].Policy.Lease);
-        Assert.Equal(ScreenLeaseMode.EnsureOption, tools["get_environment"].Policy.Lease);
+        Assert.Equal(ScreenLeaseMode.None, tools["get_environment"].Policy.Lease);
+        Assert.Equal(ScreenLeaseMode.Always, tools["ensure_display"].Policy.Lease);
     }
 
     [Fact]

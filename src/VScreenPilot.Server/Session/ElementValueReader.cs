@@ -91,7 +91,7 @@ internal sealed class ElementValueReader
             label ??= EmptyToNull(legacy.Name);
             property ??= EmptyToNull(legacy.Description) ?? EmptyToNull(legacy.Help);
 
-            // 2. UIA 字符串属性：只作为 property，不再冒充 value。
+            // 2. UIA 字符串属性：只作为 property，不冒充 value。
             tried.Add("uia-property");
 
             foreach ((string name, int propertyId) in UiaProperties)

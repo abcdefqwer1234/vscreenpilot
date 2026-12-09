@@ -102,7 +102,7 @@ internal sealed class ClientSessionRegistry
         return ShortHash(material);
     }
 
-    /// <summary>0.4.0 开发构建使用过的未规范化算法；只用于兼容旧 state 的自动认领。</summary>
+    /// <summary>未规范化键算法；旧 state 可能保存这种键，认领时同时尝试。</summary>
     public static string ComputeLegacyClientKey(string cwd, IReadOnlyList<string> roots)
     {
         string material = (cwd ?? string.Empty) + "|" + string.Join("|", roots ?? Array.Empty<string>());

@@ -22,7 +22,7 @@ public sealed record ReleaseReport(
 
 /// <summary>
 /// 内存裁剪结果。`private_mb` 只在“工作集已经足够小、直接返回”的分支出现，
-/// 因此必须可选且序列化在最后，保持与旧输出一致的字段集。
+/// 因此必须可选且序列化在最后，保持与已冻结输出一致的字段集。
 /// </summary>
 public sealed record MemoryView(
     [property: JsonPropertyName("before_mb")] double BeforeMb,

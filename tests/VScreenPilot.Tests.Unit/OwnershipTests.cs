@@ -7,18 +7,19 @@ namespace VScreenPilot.Tests;
 public sealed class OwnershipTests
 {
     [Theory]
-    [InlineData(null, false, "session", "managed")]
-    [InlineData(null, true, "session", "attached")]
-    [InlineData(null, false, "detached", "detached")]
-    [InlineData("ephemeral", false, "session", "ephemeral")]
-    [InlineData("attached", false, "detached", "attached")]
-    [InlineData("managed", true, "session", "managed")]
+    [InlineData(null, false, "session", false, "ephemeral")]
+    [InlineData(null, true, "session", false, "attached")]
+    [InlineData(null, false, "detached", false, "detached")]
+    [InlineData(null, false, "session", true, "attached")]
+    [InlineData("ephemeral", false, "session", false, "ephemeral")]
+    [InlineData("attached", false, "detached", false, "attached")]
+    [InlineData("managed", true, "session", false, "managed")]
     public void ResolveOwnershipUsesExplicitValueThenDefaults(
-        string? ownership, bool attachOnly, string lifecycle, string expected)
+        string? ownership, bool attachOnly, string lifecycle, bool attachByTarget, string expected)
     {
         Assert.Equal(
             expected,
-            AppLaunchOps.ResolveOwnership(ownership, attachOnly, lifecycle));
+            AppLaunchOps.ResolveOwnership(ownership, attachOnly, lifecycle, attachByTarget));
     }
 
     [Fact]
@@ -42,24 +43,88 @@ public sealed class OwnershipTests
     }
 
     [Theory]
-    [InlineData(null, "managed", "never")]
-    [InlineData(null, "attached", "never")]
-    [InlineData(null, "detached", "never")]
-    [InlineData(null, "ephemeral", "on_disconnect")]
-    [InlineData("on_release", "ephemeral", "on_release")]
-    [InlineData("on_daemon_exit", "managed", "on_daemon_exit")]
+    [InlineData(null, null, "managed", "never")]
+    [InlineData(null, null, "attached", "never")]
+    [InlineData(null, null, "detached", "never")]
+    [InlineData(null, null, "ephemeral", "on_vsp_exit")]
+    [InlineData(null, true, "ephemeral", "on_release")]
+    [InlineData(null, false, "ephemeral", "never")]
+    [InlineData("on_release", null, "ephemeral", "on_release")]
+    [InlineData("on_daemon_exit", null, "managed", "on_daemon_exit")]
     public void ResolveClosePolicyDefaultFollowsOwnership(
-        string? closePolicy, string ownership, string expected)
+        string? closePolicy, bool? closeOnRelease, string ownership, string expected)
     {
-        Assert.Equal(expected, AppLaunchOps.ResolveClosePolicy(closePolicy, ownership));
+        Assert.Equal(
+            expected,
+            AppLaunchOps.ResolveClosePolicy(closePolicy, closeOnRelease, ownership));
     }
 
     [Fact]
     public void ResolveClosePolicyRejectsUnknownValue()
     {
         ToolException exception = Assert.Throws<ToolException>(
-            () => AppLaunchOps.ResolveClosePolicy("always", "managed"));
+            () => AppLaunchOps.ResolveClosePolicy("always", null, "managed"));
 
         Assert.Equal("E_INVALID_ARG", exception.Code);
+    }
+
+    [Fact]
+    public void CleanupDefaultsGiveNewInstanceEphemeralAndOnVspExit()
+    {
+        var state = new LaunchState();
+        AppLaunchOps.ApplyCleanupDefaults(state, vspOwned: true);
+
+        Assert.Equal("ephemeral", state.Ownership);
+        Assert.Equal("on_vsp_exit", state.ClosePolicy);
+        Assert.True(state.CloseOnRelease);
+    }
+
+    [Fact]
+    public void CleanupDefaultsKeepReusedWindowAttachedAndNever()
+    {
+        var state = new LaunchState();
+        AppLaunchOps.ApplyCleanupDefaults(state, vspOwned: false);
+
+        Assert.Equal("attached", state.Ownership);
+        Assert.Equal("never", state.ClosePolicy);
+        Assert.False(state.CloseOnRelease);
+    }
+
+    [Fact]
+    public void CleanupDefaultsKeepDetachedAndAttachOnlyNever()
+    {
+        var detached = new LaunchState { Detached = true };
+        AppLaunchOps.ApplyCleanupDefaults(detached, vspOwned: true);
+
+        Assert.Equal("detached", detached.Ownership);
+        Assert.Equal("never", detached.ClosePolicy);
+        Assert.False(detached.CloseOnRelease);
+
+        var attachOnly = new LaunchState { AttachOnly = true };
+        AppLaunchOps.ApplyCleanupDefaults(attachOnly, vspOwned: true);
+
+        Assert.Equal("attached", attachOnly.Ownership);
+        Assert.Equal("never", attachOnly.ClosePolicy);
+    }
+
+    [Fact]
+    public void CleanupDefaultsRespectExplicitPolicyAndCloseOnRelease()
+    {
+        var state = new LaunchState
+        {
+            ClosePolicyExplicit = true,
+            RequestedCloseOnRelease = true,
+        };
+        state.ClosePolicy = "on_release";
+
+        AppLaunchOps.ApplyCleanupDefaults(state, vspOwned: true);
+
+        Assert.Equal("on_release", state.ClosePolicy);
+        Assert.True(state.CloseOnRelease);
+
+        var legacy = new LaunchState { RequestedCloseOnRelease = false };
+        AppLaunchOps.ApplyCleanupDefaults(legacy, vspOwned: true);
+        Assert.Equal("never", legacy.ClosePolicy);
+        Assert.False(legacy.CloseOnRelease);
     }
 }

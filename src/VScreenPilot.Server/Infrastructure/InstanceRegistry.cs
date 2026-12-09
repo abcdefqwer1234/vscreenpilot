@@ -10,7 +10,7 @@ namespace VScreenPilot.Server.Infrastructure;
 /// <summary>
 /// 当前 profile 的活动实例登记。用于“实例已被占用”时给出 pid/cwd/profile，
 /// 以及在 --doctor 中列出所有已知实例。主数据是 <c>instances/&lt;profile&gt;.json</c>；
-/// 旧 0.1.0 没有 registry 时回退读 state.json。
+/// 遗留实例没有 registry 时回退读 state.json。
 /// </summary>
 internal sealed class InstanceRegistry
 {
@@ -375,7 +375,7 @@ internal sealed class InstanceRegistry
     }
 
     /// <summary>
-    /// 兼容旧 0.1.0：没有 registry，但可能留下 state.json/state.&lt;profile&gt;.json。
+    /// 兼容没有 registry 的遗留实例：可能留下 state.json/state.&lt;profile&gt;.json。
     /// 只用于诊断和“这块屏是否属于别的 live 实例”的判断。
     /// </summary>
     public static IReadOnlyList<Entry> ListStateEntries()

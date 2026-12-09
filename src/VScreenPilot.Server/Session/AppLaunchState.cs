@@ -34,8 +34,10 @@ internal sealed class LaunchState
     public bool PositionGuard { get; init; }
     public bool Takeover { get; init; }
     public bool AttachOnly { get; init; }
-    public string Ownership { get; init; } = "managed";
-    public string ClosePolicy { get; init; } = "never";
+    public string Ownership { get; set; } = "managed";
+    public string ClosePolicy { get; set; } = "never";
+    public bool OwnershipExplicit { get; init; }
+    public bool ClosePolicyExplicit { get; init; }
     public int PositionGuardTtlMs { get; init; }
     public bool? RequestedCloseOnRelease { get; init; }
     public DisplayInfo Display { get; set; } = null!;

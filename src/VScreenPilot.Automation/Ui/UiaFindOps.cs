@@ -262,7 +262,7 @@ internal sealed class UiaFindOps
 
     /// <summary>
     /// 同 <see cref="FindElements"/>，但把“是否因上限/隐藏候选被截断”作为返回值携带，
-    /// 不再依赖 [ThreadStatic] 之类的跨调用隐藏通道。
+    /// 不依赖 [ThreadStatic] 之类的跨调用隐藏通道。
     /// </summary>
     public UiaFindResult FindElementsDetailed(
         IntPtr hwnd,

@@ -8,8 +8,8 @@ namespace VScreenPilot.Perception;
 /// 纯托管 PNG 编码器（RGBA8），避免 System.Drawing/WIC 的 AOT 兼容问题。
 /// 输入为 GDI 的 BGRA 顶朝下位图。
 ///
-/// 与旧实现的差别：
-/// - 缩放与行转换一遍完成，不再生成整图中间缓冲；
+/// 设计要点：
+/// - 缩放与行转换一遍完成，不生成整图中间缓冲；
 /// - 每行自适应 None/Sub/Up/Average 过滤，体积通常降 2–4 倍；
 /// - 扫描线与行缓冲走 ArrayPool，避免每次截图产生 ~12MB LOH 垃圾。
 /// </summary>

@@ -18,7 +18,9 @@ internal static class DaemonHostLoop
 
     public static int Run(ServerHost host, ManualResetEventSlim stop, LogRing log)
     {
-        int idleMs = VspOptions.FromEnvironment().DaemonIdleMs;
+        VspOptions options = VspOptions.FromEnvironment();
+        int idleMs = options.DaemonIdleMs;
+        int hostExitMs = options.HostExitGraceMs;
         bool hadClient = false;
         DateTime? idleSince = DateTime.UtcNow;
 
@@ -30,6 +32,7 @@ internal static class DaemonHostLoop
             {
                 hadClient = true;
                 idleSince = null;
+                host.ClearHostExit();
                 continue;
             }
 
@@ -37,6 +40,12 @@ internal static class DaemonHostLoop
 
             // 首次启动给客户端留 10s 连接窗口；有过客户端后严格按配置退出。
             int graceMs = hadClient ? idleMs : Math.Max(idleMs, 10_000);
+
+            // 宿主真正退出时走短宽限；普通断连仍按 VSP_DAEMON_IDLE_MS。
+            if (host.HasHostExit)
+            {
+                graceMs = graceMs == 0 ? hostExitMs : Math.Min(graceMs, hostExitMs);
+            }
 
             if (graceMs == 0 ||
                 DateTime.UtcNow - idleSince.Value >= TimeSpan.FromMilliseconds(graceMs))

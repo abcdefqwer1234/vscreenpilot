@@ -70,7 +70,7 @@ internal sealed class UiaGeneration
                 if (Abandoned)
                 {
                     // 调用方已经收到 E_TIMEOUT 并退休了本代际：排队中的动作不能再执行，
-                    // 否则会出现“报超时但后来还是点了”的幽灵操作。
+                    // 否则会出现“报超时但点击仍然生效”的幽灵操作。
                     item.Fail(_host.CallTimeout());
                     continue;
                 }

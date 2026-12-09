@@ -55,6 +55,9 @@ public sealed class VspOptionsTests
         Assert.Equal(512L * 1024 * 1024, WithEnv("VSP_TOTAL_BUFFER_MB", "9999", () => VspOptions.FromEnvironment().TotalBufferBytes));
         Assert.Equal(1L * 1024 * 1024, WithEnv("VSP_MAX_MESSAGE_MB", "0", () => VspOptions.FromEnvironment().MaxMessageBytes));
         Assert.Equal(64L * 1024 * 1024, WithEnv("VSP_MAX_MESSAGE_MB", "9999", () => VspOptions.FromEnvironment().MaxMessageBytes));
+        Assert.Equal(5_000, WithEnv("VSP_HOST_EXIT_GRACE_MS", null, () => VspOptions.FromEnvironment().HostExitGraceMs));
+        Assert.Equal(0, WithEnv("VSP_HOST_EXIT_GRACE_MS", "0", () => VspOptions.FromEnvironment().HostExitGraceMs));
+        Assert.Equal(60_000, WithEnv("VSP_HOST_EXIT_GRACE_MS", "9999999", () => VspOptions.FromEnvironment().HostExitGraceMs));
     }
 
     [Fact]

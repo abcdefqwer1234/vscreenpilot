@@ -1,9 +1,10 @@
 # 错误码目录
 
-> 所有对外错误都包含 `code`、`message`、`details`、`retryable`、`auto_retry`、`stage`、`hint`、`docs`、`request_id`。
+> 所有 MCP 工具错误都包含 `code`、`message`、`details`、`retryable`、`auto_retry`、`stage`、`hint`、`docs`、`request_id`。
 > `retryable` 表示调用方可以重试；`auto_retry` 表示前端可以安全地自动重放（通常只对只读工具）。
 > `docs` 是本文件的完整 HTTPS 锚点（可用 `VSP_DOCS_BASE_URL` 覆盖）。错误码的唯一事实来源是 `src/VScreenPilot.Abstractions/Errors/ErrorCatalog.cs`，
 > 单元测试会检查每个码都有可操作的 hint/summary/stage。
+> 连接级错误（见“共享实例与 CLI”）使用 `{ok:false,code,hint}`，不进入工具错误包，也不提供 `docs` 锚点。
 
 ## 参数与目标
 
@@ -32,6 +33,8 @@
 | `E_PATTERN_UNSUPPORTED` | 控件不支持所选 UIA pattern | 试 `pattern=default`，或改用 `click`/键盘 |
 | `E_DESTRUCTIVE_REQUIRED` | 写入会覆盖非空内容 | 确需覆盖时传 `allow_destructive=true` |
 | `E_DESTRUCTIVE_TARGET` | 点击命中了关闭/删除/清空类控件（或标签页右缘关闭热区） | 确认后传 `allow_destructive=true`；标签页改用 `select_tab`/`close_tab` |
+| `E_SECURITY_BLOCKED` | 密码控件禁止读取/复制 | 只确认控件存在，不读取内容；改用人工输入或应用自身流程 |
+| `E_VALUE_UNREADABLE` | 所有值读取链都失败 | 查看 `details.tried[]`；换控件/改用截图或 OCR |
 | `E_FOCUS` | 无法把目标切到前台 | 先 `click(keep_foreground=true)`；检查模态框 |
 | `E_FOCUS_OWNED` | 另一个 profile 持有输入租约（`VSP_FOCUS_LEASE=1`） | 稍后重试，或串行执行两个 profile |
 | `E_INPUT_LEASE_CONFLICT` | 另一个客户端持有不同目标的输入租约 | 稍后重试，或确认后传 `force=true` 抢占 |
@@ -61,6 +64,9 @@
 | `E_VDD_OPEN` | VDD 控制句柄打不开 | 检查设备状态与权限 |
 | `E_VDD_RECOVERY_REQUIRED` | 所有恢复阶梯失败 | 运行 `--recover-display` 或重启系统 |
 | `E_TIMEOUT` | 工具超时 | 可重试；若持续超时，先保存再 `release_environment{on_dirty:"force",allow_data_loss:true}` 重置会话 |
+| `E_DAEMON_DOWN` | daemon 不可用或连接已断开 | 等前端自动重连；持续失败时检查 daemon 日志与端口占用 |
+| `E_DAEMON_STARTING` | daemon 正在启动，尚不能执行工具 | 按 `retry_after_ms` 重试；启动完成后会自动恢复 |
+| `E_DAEMON_STOP_TIMEOUT` | `--cli stop` 等待进程退出超时 | 重试或 `--cli stop --force`；不要自动重复 stop |
 | `E_DATA_LOSS_REQUIRED` | release 的 `force`/`discard` 会丢弃未保存内容 | 先保存；确认可丢弃后传 `allow_data_loss=true` |
 | `E_BUSY` | 另一个写操作正在执行、release 等不到只读观察结束，或读工具等 release 结束超时 | 按 `details.retry_after_ms` 重试；release 请等 snapshot/capture 返回后再试 |
 | `E_RATE_LIMITED` | 请求速率超过令牌桶（默认 300 突发 / 100 每秒） | 按 `details.retry_after_ms` 退避；合并批量调用 |
@@ -69,7 +75,7 @@
 
 ## 共享实例与 CLI（连接级）
 
-这些错误不进入 MCP 工具错误目录，通常在 proxy 握手、控制管道或连接关闭时返回。
+这些错误不进入 MCP 工具错误目录，通常在前端/legacy proxy 握手、控制管道或连接关闭时返回。
 
 | 错误码 | 含义 | 下一步 |
 | --- | --- | --- |
@@ -77,9 +83,9 @@
 | `E_CLIENTS_ACTIVE` | `--cli stop` 时仍有活跃 MCP 客户端 | 先关闭客户端，或确认后加 `--force` |
 | `E_INTEGRITY_MISMATCH` | 管道客户端与 daemon 完整性不一致，或完整性查询失败 | 用相同权限启动；仅测试/排障可设 `VSP_ALLOW_INTEGRITY_MISMATCH=1` |
 | `E_HANDSHAKE` | 缺少/非法 VSP/1 握手 | 升级客户端与服务端到同一版本 |
-| `E_VERSION_MISMATCH` | proxy 与 daemon 版本不一致 | 关闭旧实例后重试 |
+| `E_VERSION_MISMATCH` | 前端/legacy proxy 与 daemon 版本不一致 | 关闭该实例后重试 |
 | `E_NO_INSTANCE` | `--cli` 查询时没有活跃实例 | 先启动 MCP 客户端；`--cli snapshot/screen` 会自动走本地会话 |
-| `E_INSTANCE_BUSY` | 实例存在但控制管道不可用（多为旧版本） | 关闭旧实例后重试，或 `--cli stop --force` |
+| `E_INSTANCE_BUSY` | 实例存在但控制管道不可用（多为没有控制管道的遗留实例） | 关闭该实例后重试，或 `--cli stop --force` |
 | `E_RESPONSE_TOO_LARGE` | 控制响应超过 4MB | 减小 `max_nodes` 或 `--all` 范围 |
 | `E_MESSAGE_TOO_LARGE` | 单条 MCP 消息或总输入预算超限 | 拆分请求；调整 `VSP_MAX_MESSAGE_MB` / `VSP_TOTAL_BUFFER_MB` |
 
@@ -92,6 +98,7 @@
 | `E_NO_BASELINE` | 基线区域与请求区域不一致 | 对同一区域重新 `capture_screen` |
 | `E_DISABLED` | 能力默认关闭，或 run_script 命中危险命令黑名单 | 需要 `--allow-script`；黑名单可用 `VSP_ALLOW_UNSAFE_SCRIPT=1` 显式绕过（不是沙箱） |
 | `E_NOT_SUPPORTED` | 当前平台/应用不支持；OCR 时表示没有可用语言包 | 查看 `hint`；OCR 需在系统设置里添加识别语言 |
+| `E_OCR_ENGINE_MISSING` | 没有可用的高精度 OCR 引擎/资产 | 安装 PaddleOCR 资产，或改用 `mode=locate`/系统 OCR |
 | `E_INTERNAL` | 未归类的内部错误 | `get_log` 读最近错误；附 `stage` 反馈 |
 
 ## 应用、显示与 UIA 细分
@@ -99,6 +106,7 @@
 | 错误码 | 含义 | 下一步 |
 | --- | --- | --- |
 | `E_APP_EXITED` | 目标进程已退出 | 重新 `launch_or_place_app` |
+| `E_APP_OWNER_LOST` | 应用已被其他客户端接管，当前 refs/所有权失效 | 重新 attach/takeover 后再操作 |
 | `E_APP_NOT_ALLOWED` | 路径不在 `VSP_APP_ALLOWLIST` | 调整白名单或换可执行文件 |
 | `E_APP_START` | 可执行文件不存在/无法启动 | 检查 `path` 与权限 |
 | `E_NO_WINDOW` | 目标进程没有可见窗口（`on_no_window=fail`） | 查看 `details.candidate_windows`；安装器引导器通常会拉起子进程 UI |
@@ -121,7 +129,7 @@
 
 ## 锚点索引
 
-> 每个错误码都提供 `#e_xxx` 锚点；`docs` 字段直接指向这里。
+> 每个工具错误码都提供 `#e_xxx` 锚点；`docs` 字段直接指向这里。连接级错误不在此索引中。
 
 <a id="e_invalid_arg"></a>
 
@@ -206,6 +214,12 @@
 ### E_DESTRUCTIVE_TARGET
 
 点击命中了破坏性控件（stage: `security`）。`details.hit_element` 给出实际命中的名称/类型/边界；确认后传 `allow_destructive=true`。标签页右缘的关闭热区也会触发此错误，优先改用 `select_tab`/`close_tab`。
+
+<a id="e_security_blocked"></a>
+
+### E_SECURITY_BLOCKED
+
+密码控件禁止读取/复制（stage: `security`）。`details.password=true`；只确认控件存在，不读取 value/text，也不会走剪贴板/OCR。
 
 <a id="e_focus"></a>
 
@@ -432,7 +446,7 @@ IO 失败（stage: `io`）
 
 添加虚拟屏失败（stage: `display`）
 
-- 0.2.1 起失败响应带 `details.before_live/after_live/display_index`；未激活（detached）的 Parsec 适配器不算“已存在”。
+- 失败响应带 `details.before_live/after_live/display_index`；未激活（detached）的 Parsec 适配器不算“已存在”。
 - 先看 `--doctor` 的 `driver` 状态；驱动 REMOVE 后需要 3-5 秒冷却。若某块屏被其他 live profile 占用，换 `--profile` 或先关闭该实例。
 
 <a id="e_display_mode"></a>
@@ -525,14 +539,62 @@ UIA 调用失败（stage: `uia`）
 
 输入租约被占用（stage: `focus`）
 
+<a id="e_blocked"></a>
 
-## 感知 / 剪贴板 / daemon（2026-12）
+### E_BLOCKED
 
-| 错误码 | 含义 | 下一步 |
-| --- | --- | --- |
-| `E_VALUE_UNREADABLE` | UIA/MSAA/Win32/剪贴板都没有读到值 | 用 `read_element(allow_clipboard=true)`、`read_property_grid`，或先 `ensure_on_display` |
-| `E_OCR_ENGINE_MISSING` | 逐字 OCR 需要外部高精度引擎 | 配置高精度 OCR 引擎；或改用语义读取 |
-| `E_APP_OWNER_LOST` | 应用已被其他客户端接管 | 重新 attach/takeover 后再操作 |
-| `E_DAEMON_DOWN` | daemon 不可用或已崩溃 | 前端会保留 tools/list 并自动重启；稍后重试 |
-| `E_DAEMON_STARTING` | daemon 正在启动 | 先查 `--cli status`；只读工具按 `retry_after_ms` 重试 |
-| `E_DAEMON_STOP_TIMEOUT` | 停止等待超时 | 重试或 `--cli stop --force`；不要自动重复 stop |
+目标窗口被模态对话框禁用（stage: `dialog`）。先处理 `details.dialogs`，或用 `target=current_dialog`。
+
+<a id="e_elevation_required"></a>
+
+### E_ELEVATION_REQUIRED
+
+目标进程完整性级别高于服务端，或启动目标要求管理员权限（stage: `security`）。以相同权限运行服务端；本工具不会自动提权。
+
+<a id="e_needs_human"></a>
+
+### E_NEEDS_HUMAN
+
+控件无法可靠自动化（stage: `uia`）。按 `details.element` 定位并人工处理；批量流程跳过或中止。
+
+<a id="e_read_only"></a>
+
+### E_READ_ONLY
+
+服务端以只读模式运行，拒绝了写工具（stage: `session`）。观察/断言可继续；写操作需重启为可写会话。
+
+<a id="e_verify_failed"></a>
+
+### E_VERIFY_FAILED
+
+写入后回读与期望不一致（stage: `verify`）。查看 `details.expected/observed`，确认焦点与控件状态。
+
+<a id="e_app_owner_lost"></a>
+
+### E_APP_OWNER_LOST
+
+应用已被其他客户端接管（stage: `app`）。重新 attach/takeover 后再操作。
+
+<a id="e_daemon_down"></a>
+
+### E_DAEMON_DOWN
+
+daemon 不可用或已崩溃（stage: `daemon`）。前端会保留 tools/list 并自动重启；稍后重试。
+
+<a id="e_daemon_starting"></a>
+
+### E_DAEMON_STARTING
+
+daemon 正在启动（stage: `daemon`）。先查 `--cli status`；只读工具按 `retry_after_ms` 重试。
+
+<a id="e_value_unreadable"></a>
+
+### E_VALUE_UNREADABLE
+
+UIA/MSAA/Win32/剪贴板都没有读到值（stage: `value`）。用 `read_element(allow_clipboard=true)`、`read_property_grid`，或先 `ensure_on_display`。
+
+<a id="e_ocr_engine_missing"></a>
+
+### E_OCR_ENGINE_MISSING
+
+逐字 OCR 需要外部高精度引擎（stage: `perception`）。配置 PaddleOCRSharp/Paddle.Runtime，或改用语义读取。

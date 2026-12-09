@@ -91,11 +91,11 @@ internal sealed class EnvironmentReleaser
                 closePolicyOverride = closePolicyOverride.Trim().ToLowerInvariant();
 
                 if (closePolicyOverride is not (
-                    "never" or "on_release" or "on_disconnect" or "on_daemon_exit"))
+                    "never" or "on_release" or "on_disconnect" or "on_daemon_exit" or "on_vsp_exit"))
                 {
                     throw new ToolException(
                         "E_INVALID_ARG",
-                        $"close_policy 只能是 never/on_release/on_disconnect/on_daemon_exit（收到 {closePolicyOverride}）");
+                        $"close_policy 只能是 never/on_release/on_disconnect/on_daemon_exit/on_vsp_exit（收到 {closePolicyOverride}）");
                 }
             }
 
@@ -256,6 +256,10 @@ internal sealed class EnvironmentReleaser
             // daemon 退出时所有客户端都已断开，on_disconnect 也应生效，避免 ephemeral 进程泄漏。
             "on_disconnect" => trigger is ReleaseTrigger.Disconnect or ReleaseTrigger.DaemonExit,
             "on_daemon_exit" => trigger == ReleaseTrigger.DaemonExit,
+            // VSP 创建的可丢弃调试实例：显式 release、断连、daemon 退出都关闭。
+            "on_vsp_exit" => trigger is ReleaseTrigger.Release
+                                     or ReleaseTrigger.Disconnect
+                                     or ReleaseTrigger.DaemonExit,
             _ => false,
         };
 

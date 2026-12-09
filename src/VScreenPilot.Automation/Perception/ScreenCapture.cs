@@ -4,7 +4,7 @@ namespace VScreenPilot.Perception;
 
 /// <summary>
 /// GDI 屏幕位图拷贝（内存级，不落盘）。
-/// 复用 screen DC / memory DC / DIB：旧实现每次调用都新建 3.7MB DIB，
+/// 复用 screen DC / memory DC / DIB：避免每次调用新建 3.7MB DIB；
 /// 120 次全屏会产生 ~1.4GB 分配，并显著加剧 IDD 上的性能悬崖。
 /// </summary>
 internal sealed class ScreenCapture : IDisposable
@@ -160,7 +160,7 @@ internal sealed class ScreenCapture : IDisposable
             }
 
             // GetPixel 返回 COLORREF = 0x00BBGGRR（低字节是 R），需要转成 BGRA。
-            // 旧实现把低字节当 B，导致红色/蓝色通道互换，wait_for color 会误判。
+            // 低字节是 R：把它当 B 会互换红蓝通道，wait_for color 会误判。
             return new[]
             {
                 (byte)((color >> 16) & 0xFF),

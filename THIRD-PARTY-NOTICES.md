@@ -14,7 +14,7 @@ VScreenPilot 以 MIT 许可发布（见 `LICENSE`）。发布产物包含以下�
 以下组件**不随包分发**，由用户自行安装：
 
 - **Parsec Virtual Display Driver (Parsec VDD)**：通过 `winget install --id Parsec.ParsecVDD`
-  安装，受其自身许可约束。VScreenPilot 只在运行期调用其用户态 IOCTL，不再分发驱动文件。
+  安装，受其自身许可约束。VScreenPilot 只在运行期调用其用户态 IOCTL，不分发驱动文件。
 
 ## MIT License
 

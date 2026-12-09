@@ -41,7 +41,7 @@ public sealed class MutexGuard : IDisposable
             }
             catch (UnauthorizedAccessException)
             {
-                // default profile 不再回退 Local：否则会出现两个 daemon/两块屏。
+                // default profile 不回退 Local：否则会出现两个 daemon/两块屏。
                 if (string.Equals(name, Profile.MutexName("default"), StringComparison.OrdinalIgnoreCase))
                 {
                     error = $"无法访问全局互斥体 {candidate}（权限不足；可能由另一个用户/会话持有）";

@@ -13,7 +13,7 @@ namespace VScreenPilot.Tools;
 
 /// <summary>
 /// 一次工具调用的上下文：会话、客户端与请求级参数。处理器仍绑定在
-/// <see cref="McpTransport"/> 实例上，执行器只依赖本记录，不再持有会话字段。
+/// <see cref="McpTransport"/> 实例上，执行器只依赖本记录，不持有会话字段。
 /// </summary>
 internal sealed record ToolContext(
     IExecutionControl Control,

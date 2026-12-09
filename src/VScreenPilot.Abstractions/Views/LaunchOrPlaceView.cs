@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace VScreenPilot.Views;
 
-/// <summary>可选矩形：全 null 时序列化为 `{}`，与旧启动响应的空 bounds 一致。</summary>
+/// <summary>可选矩形：全 null 时序列化为 `{}`，与已冻结启动响应的空 bounds 一致。</summary>
 public sealed record OptionalBoundsView(
     [property: JsonPropertyName("x")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

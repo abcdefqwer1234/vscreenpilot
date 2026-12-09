@@ -99,6 +99,5 @@ python tools/TestTool/verification/notepad_place.py --try-place-true
 
 ## 参考
 
-- [`docs/VScreenPilot-使用反馈复核-2026-12-05.md`](../../../docs/VScreenPilot-使用反馈复核-2026-12-05.md) §5.2
-- [`技术文档.md`](../../../技术文档.md) §6.34、§15.3
-- [`docs/CCW修复验证记录-2026-12-05.md`](../../../docs/CCW修复验证记录-2026-12-05.md) §13.5
+- [`技术文档.md`](../../../技术文档.md) §6.33、§15.4
+- [`docs/故障模式与对策.md`](../../../docs/故障模式与对策.md) §4.1、§4.2

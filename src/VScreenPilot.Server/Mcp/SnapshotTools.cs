@@ -89,7 +89,7 @@ internal sealed class SnapshotTools
 
         if (hasPreview)
         {
-            // preview 与主图来自同一帧，不再二次截屏。
+            // preview 与主图来自同一帧，不二次截屏。
             data = data with { ScreenshotPreview = result.PreviewMeta };
         }
 
@@ -195,7 +195,7 @@ internal sealed class SnapshotTools
     private (string? Uri, string? Name) AttachArtifact(
         JsonObject meta, byte[] png, byte[]? previewPng, string? savePath)
     {
-        // 显式 save_path 就是唯一正式产物：不再额外写 artifact（R4）。
+        // 显式 save_path 就是唯一正式产物：不额外写 artifact。
         if (!string.IsNullOrWhiteSpace(savePath))
         {
             return (null, null);

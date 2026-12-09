@@ -157,7 +157,7 @@ internal sealed class McpTelemetry
         }
 
         // structuredContent 已经是解析好的 payload：直接读 code/stage，
-        // 不再对整段 snapshot 文本做 JsonNode.Parse（大快照上这是明显的额外开销）。
+        // 不对整段 snapshot 文本做 JsonNode.Parse：大快照上这是明显的额外开销。
         if (response.StructuredContent is JsonObject structured)
         {
             code = ReadString(structured["code"]);

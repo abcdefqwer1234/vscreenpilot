@@ -99,7 +99,7 @@ internal sealed class InputClickOps
         if (request.KeepForeground)
         {
             // 菜单/弹出层需要连续操作时，申请会话级租约；租约到期后自动恢复，
-            // 避免异常路径上 agent 不再调用工具时永久关闭护栏。
+            // 避免异常路径上 agent 不调用工具时护栏永久关闭。
             _host.Lease.Acquire(
                 _host._session.Clients.CurrentId,
                 app.Pid,

@@ -16,7 +16,7 @@ Please include:
 
 ## Security model (important)
 
-- VScreenPilot is **not a sandbox**. It runs with the current user token and can automate windows it has launched or attached; input is confined to the virtual display, but a successfully attached app is moved there.
+- VScreenPilot is **not a sandbox**. It runs with the current user token and can automate windows it has launched or attached; in `VSP_DISPLAY_MODE=virtual`, input is confined to the virtual display, but `physical` mode intentionally operates on the main-screen `work_area` (`isolation=none`). Use physical mode only when you accept that direct desktop access.
 - `run_script` executes arbitrary PowerShell when enabled (`--allow-script`). The built-in token blacklist only prevents accidental misuse; it is **not** a security boundary. Do not enable it for untrusted model output.
 - `VSP_APP_ALLOWLIST` restricts which executables can be launched via `path`; it does not restrict `window`/`pid` attach, nor what an allowed app can do.
 - Input is injected into the interactive desktop. Elevated applications cannot be automated from a medium-integrity server (UIPI).

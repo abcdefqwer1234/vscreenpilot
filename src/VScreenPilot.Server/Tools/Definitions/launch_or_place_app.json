@@ -88,7 +88,7 @@
       "ownership": {
         "type": "string",
         "enum": ["attached", "managed", "ephemeral", "detached"],
-        "description": "Default managed (attached when attach_only=true, detached when lifecycle=detached). ephemeral defaults close_policy=on_disconnect; detached never joins the job."
+        "description": "Default by source: newly started dedicated instances are ephemeral; attached/reused windows are attached; lifecycle=detached becomes detached. ephemeral defaults close_policy=on_vsp_exit; detached never joins the job."
       },
       "position_guard_ttl_ms": {
         "type": "integer",
@@ -98,12 +98,12 @@
       },
       "close_on_release": {
         "type": "boolean",
-        "description": "Default false: release/daemon stop keeps the app running and only restores its placement. Set true to close the app on release."
+        "description": "Compatibility field. Default unset: new instances use on_vsp_exit; attached/reused windows use never. true maps to on_release; false maps to never; an explicit close_policy wins."
       },
       "close_policy": {
         "type": "string",
-        "enum": ["never", "on_release", "on_disconnect", "on_daemon_exit"],
-        "description": "Default never (ephemeral defaults on_disconnect). on_release closes only on explicit release; on_disconnect only when the client disconnects; on_daemon_exit only when the daemon exits. close_on_release=true maps to on_release."
+        "enum": ["never", "on_release", "on_disconnect", "on_daemon_exit", "on_vsp_exit"],
+        "description": "Default never for attached/managed/detached; ephemeral defaults on_vsp_exit. on_release closes only on explicit release; on_disconnect only when the client disconnects; on_daemon_exit only when the daemon exits; on_vsp_exit closes on release, disconnect, or daemon exit. close_on_release=true maps to on_release; false maps to never; explicit close_policy wins."
       }
     }
   },

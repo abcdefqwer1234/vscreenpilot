@@ -467,7 +467,7 @@ public sealed class VddDevice : IDisposable
 
     /// <summary>
     /// 驱动异常或心跳超过 2 秒没有成功时建议重开句柄。
-    /// 不再依赖“连续 20 次失败”：IOCTL 卡住时失败计数根本不会增加。
+    /// 不依赖“连续 20 次失败”：IOCTL 卡住时失败计数根本不会增加。
     /// </summary>
     public bool NeedsReopen =>
         IsFaulted || ConsecutiveUpdateFailures >= 20 || (IsOpen && HeartbeatAgeMs >= 2_000);

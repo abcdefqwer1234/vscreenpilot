@@ -4,20 +4,17 @@ Run Windows desktop apps on a **throwaway virtual display** so an AI agent can s
 type, locate elements and verify results — without stealing your cursor or covering your desktop.
 
 - One MCP server, 41 tools (including `snapshot`, `click_ref`, `select_tab`, `read_table`,
+  `lease_input`, `run_actions`, `list_windows`, `get_processes`, `set_display`, `read_screen_text`, `click_text`).
 - Stable session: frontend MCP + daemon ToolRpc. `tools/list` survives daemon crashes; unavailable daemon returns `E_DAEMON_DOWN` immediately.
 - Deep inspection: property grids, clipboard primitives, `read_element`, and PaddleOCR `mode=verbatim` with per-line confidence.
-  `lease_input`, `run_actions`, `list_windows`, `get_processes`, `set_display`, `read_screen_text`, `click_text`).
 - UIA first, MSAA for legacy Office dialogs, Windows OCR for canvas-style apps.
 - Virtual display, focus/cursor guards, write scheduler, snapshot-scoped refs, unified error catalog.
-- Multi-client shared instance: the first MCP process spawns an independent `--daemon` (Job breakaway,
-  falls back to an in-process daemon); later processes join as thin proxies over a named pipe.
+- Multi-client shared instance: each MCP client process runs a `McpFrontend`; on the first tool call it connects to or spawns the shared daemon. Later processes join the same daemon as frontend clients (the `--legacy-mcp` path still uses a thin proxy).
 - CLI companion: `VScreenPilot.exe --cli env|snapshot|screen|status|stop`.
 
-> Version 0.5.0 (2026-12-06). This is a **0.x technical preview**: tool names and parameters are
-> frozen by contract, but 0.x may still contain breaking changes; read
-> [CHANGELOG.md](CHANGELOG.md) before upgrading. For as-built details see
-> [技术文档.md](技术文档.md); the documentation index is [docs/README.md](docs/README.md);
-> 0.1.0 implementation details live in git history.
+> Current version 0.6.0. This is a **0.x technical preview**: tool names and parameters are
+> frozen by contract, but 0.x may still contain breaking changes. For as-built details see
+> [技术文档.md](技术文档.md); the documentation index is [docs/README.md](docs/README.md).
 
 ## Requirements
 
@@ -29,25 +26,19 @@ type, locate elements and verify results — without stealing your cursor or cov
 
 ## Install
 
-**Installer (recommended).** Download `VScreenPilot-Setup-0.5.0.exe` from Releases and run it.
+**Installer (recommended).** Download `VScreenPilot-Setup-0.6.0.exe` from Releases and run it.
 It installs per-user to `%LOCALAPPDATA%\Programs\VScreenPilot` (no administrator prompt) and can add
 that folder to the current user `PATH`. Silent install:
-`VScreenPilot-Setup-0.5.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`.
+`VScreenPilot-Setup-0.6.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`.
 The installer is not code-signed yet; verify the SHA256 from the release before running.
 
-**Portable.** Download `VScreenPilot-win-x64-v0.5.0.zip`, extract it to a stable folder and run
-`VScreenPilot.exe`. Symbols ship separately as `VScreenPilot-symbols-v0.5.0.zip`.
-
-**winget** (may lag behind GitHub Releases):
-
-```powershell
-winget install --id VScreenPilot.VScreenPilot -e
-```
+**Portable.** Download `VScreenPilot-win-x64-v0.6.0.zip`, extract it to a stable folder and run
+`VScreenPilot.exe`. Symbols ship separately as `VScreenPilot-symbols-v0.6.0.zip`.
 
 From source:
 
 ```powershell
-.\scripts\release.ps1 -Version 0.5.0   # portable zip + installer + symbols
+.\scripts\release.ps1 -Version 0.6.0   # portable zip + installer + symbols
 ```
 
 ## MCP client configuration
@@ -71,15 +62,17 @@ From source:
 
 ## Documentation
 
-- [Technical manual](技术文档.md) (single as-built source: architecture, 41 tools, acceptance, history)
+- [Technical manual](技术文档.md) (single as-built source: architecture, 41 tools, acceptance, design rationale)
 - [Documentation index](docs/README.md)
 - [Error catalog](docs/errors.md)
 - [Release guide](docs/发布手册.md)
-- [User feedback and VS issue list](docs/VScreenPilot-使用反馈与Issue清单-2026-12-01.md)
+- [Known failure modes and mitigations](docs/故障模式与对策.md)
 
 ## Limits
 
 - Windows 10/11 x64 only; one interactive user session.
+- Newly started dedicated debug instances are `ephemeral` and close on release/disconnect/daemon exit; attached/reused user windows, `managed`, `detached`, and `attach_only` only restore placement.
+- Normal client disconnect keeps the display for `VSP_DAEMON_IDLE_MS` (default 300s); MCP host exit uses `VSP_HOST_EXIT_GRACE_MS` (default 5s).
 - The driver install triggers one UAC prompt; mounting/removing the display does not.
 - Chromium/Electron/WebView2 may ignore window messages; for click/click_ref/click_text use `channel=input` or `fallback_input=true`, and for gesture use `mode=input`.
 - Elevated windows cannot be automated from a medium-integrity process (UIPI).
@@ -89,7 +82,7 @@ From source:
 
 ## Security
 
-VScreenPilot is **not a sandbox** and runs with your user token. See [SECURITY.md](SECURITY.md).
+VScreenPilot is **not a sandbox** and runs with your user token. `VSP_DISPLAY_MODE=virtual` operates on the virtual display; `physical` mode intentionally operates on the main-screen `work_area` (`isolation=none`). See [SECURITY.md](SECURITY.md).
 
 ## License
 

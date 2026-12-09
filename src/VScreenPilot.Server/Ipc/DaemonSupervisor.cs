@@ -35,6 +35,35 @@ internal sealed class DaemonSupervisor : IAsyncDisposable
 
     public bool IsConnected => _client?.IsConnected == true;
 
+    /// <summary>
+    /// 前端进程即将退出时通知 daemon：本次是宿主退出，不是普通断连。
+    /// 只传 client_id/proxy_pid，daemon 会校验并只在最后一个客户端时启用 5s 宽限。
+    /// </summary>
+    public void NotifyHostExit()
+    {
+        ToolRpcClient? client = _client;
+
+        if (client is null || !client.IsConnected)
+        {
+            return;
+        }
+
+        try
+        {
+            ControlClient.TryInvoke(_profile, new JsonObject
+            {
+                ["vsp"] = 1,
+                ["op"] = "host-exit",
+                ["client_id"] = client.ClientId,
+                ["proxy_pid"] = Environment.ProcessId,
+            }, timeoutMs: 1000, connectTimeoutMs: 300, retries: 1);
+        }
+        catch (Exception exception)
+        {
+            _log.Warn($"host-exit 上报失败: {exception.Message}");
+        }
+    }
+
     public async Task<JsonObject> CallAsync(
         string tool,
         JsonElement arguments,

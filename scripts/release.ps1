@@ -13,6 +13,16 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
+# 清掉上一次发布留下的产物，避免旧版本资产混进 SHA256SUMS 或被手动上传。
+if (Test-Path -LiteralPath $Output) {
+    Get-ChildItem -LiteralPath $Output -File -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like 'VScreenPilot-*' -or $_.Name -eq 'SHA256SUMS.txt' } |
+        Remove-Item -Force
+    Get-ChildItem -LiteralPath $Output -Directory -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^v\d+\.\d+\.\d+' } |
+        Remove-Item -Recurse -Force
+}
+
 $versionTag = "v$Version"
 $staging = Join-Path $Output $versionTag
 if (Test-Path -LiteralPath $staging) {
@@ -89,7 +99,5 @@ Write-Host "setup   SHA256: $setupHash"
 Write-Host ""
 Write-Host "大小: exe=$size zip=$zipSize setup=$setupSize"
 Write-Host ""
-Write-Host "下一步（需要远程/证书/令牌，脚本不会代做）:"
-Write-Host "  1. 发布 Release，上传 zip + setup（+ 可选 symbols）"
-Write-Host "  2. powershell -File scripts/update-winget.ps1 -Version $Version"
-Write-Host "  3. wingetcreate submit packaging/winget（需 GitHub 账号 + CLA）"
+Write-Host "下一步:"
+Write-Host "  发布 GitHub Release，上传 zip + setup（+ 可选 symbols）"

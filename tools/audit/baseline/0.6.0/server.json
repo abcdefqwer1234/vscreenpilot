@@ -1,0 +1,5977 @@
+{
+  "protocol_version": "2025-06-18",
+  "server_info": {
+    "name": "vscreenpilot",
+    "version": "0.6.0"
+  },
+  "capabilities": {
+    "logging": {},
+    "resources": {
+      "subscribe": false,
+      "listChanged": false
+    },
+    "tools": {
+      "listChanged": false
+    }
+  },
+  "instructions": "Virtual-display automation for Windows apps. The server mounts a virtual display on demand (default 1280x720; override at startup with VSP_DISPLAY_WIDTH/HEIGHT/REFRESH, or at runtime with `set_display`) and only operates windows it has tracked. Start with `snapshot` (semantic tree + dialogs + optional screenshot); it returns a snapshot_id and refs. Prefer semantic actions (click_ref/invoke_element/set_element_value) over pixel coordinates. Coordinates must stay inside the virtual display. Chromium/WebView2 apps ignore window messages; for click/click_ref/click_text pass `channel=input` or `fallback_input=true`, and for gesture pass `mode=input`. `auto` never moves the real cursor unless fallback_input or VSP_INPUT_AUTOFALLBACK=1 enables it. If a dialog is not reachable, use `list_windows` then `launch_or_place_app(hwnd=...)`; use `get_processes` and `wait_for(type=process)` for long-running installers/builds instead of polling from the shell. Run `release_environment` when finished; the display is kept by default. This is a shared desktop session, not a security sandbox; use a VM for untrusted work. run_script is disabled unless the server was started with --allow-script.",
+  "tools": [
+    {
+      "name": "assert_region",
+      "title": "Assert region",
+      "description": "Assert color coverage or change against a baseline. An explicit baseline_frame_id must match x/y/width/height exactly; mismatch returns E_NO_BASELINE instead of comparing different areas.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "region",
+          "expectation"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "region": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ]
+          },
+          "expectation": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "color"
+                ],
+                "properties": {
+                  "color": {
+                    "type": "string"
+                  },
+                  "coverage": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "tolerance": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "changed"
+                ],
+                "properties": {
+                  "changed": {
+                    "type": "boolean"
+                  },
+                  "threshold": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "baseline_frame_id": {
+                    "type": "string"
+                  },
+                  "baseline": {
+                    "type": "string",
+                    "enum": [
+                      "last_same_region",
+                      "last"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          "clip": {
+            "type": "boolean",
+            "description": "Default false: out-of-bounds region returns E_OUT_OF_BOUNDS. true intersects with the virtual display, asserts the clipped area and returns clipped/requested_region."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "passed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "changed_ratio": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "coverage": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "baseline_frame_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clipped": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "requested_region": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "capture_screen",
+      "title": "Capture screen",
+      "description": "Capture the virtual display or a region. Returns a PNG plus meta. If save_path is given it is the only output file; otherwise large frames are written to the session artifact directory and returned as a resource link. inline=true (default) embeds small images and a 0.25x preview for large ones. save_path must be an absolute .png under the working directory or temp.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "region": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ]
+          },
+          "scale": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 4,
+            "description": "Default 0.5 for full screen, 1 for regions. Values >1 supersample (upscale) for small text; output pixels are capped."
+          },
+          "on_out_of_bounds": {
+            "type": "string",
+            "enum": [
+              "clip",
+              "error"
+            ],
+            "description": "Default clip: intersect the region with the virtual display and return clipped=true. error preserves the old E_OUT_OF_BOUNDS behavior."
+          },
+          "inline": {
+            "type": "boolean",
+            "description": "Embed the PNG in the MCP result. Default true for small images."
+          },
+          "save_path": {
+            "type": "string",
+            "description": "Absolute .png path under cwd or temp."
+          },
+          "wait_for_display_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 15000,
+            "description": "Default 0: fail fast with E_DISPLAY_LOST when a previously ready display is lost. >0 waits up to this many ms for ensure/self-heal before failing."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "frame_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "x": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "y": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source_width": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source_height": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scale": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "png_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "encode_ms": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clipped": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "requested_region": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "artifact_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resource_uri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "artifact_uri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inline": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "preview": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "preview_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "backend": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slow_capture": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "click",
+      "title": "Click",
+      "description": "Click at virtual-desktop coordinates. channel=auto tries a UIA element, then a window message; it only falls back to SendInput when fallback_input=true (or VSP_INPUT_AUTOFALLBACK=1). Non-client areas (title bar, caption buttons) and popup menus are handled explicitly. keep_foreground=true pauses the focus guard for 30s.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "x": {
+            "type": "integer"
+          },
+          "y": {
+            "type": "integer"
+          },
+          "button": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "middle"
+            ]
+          },
+          "clicks": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "uia",
+              "message",
+              "input"
+            ],
+            "description": "Legacy alias of channel."
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "uia",
+              "message",
+              "input"
+            ]
+          },
+          "keep_foreground": {
+            "type": "boolean"
+          },
+          "fallback_input": {
+            "type": "boolean",
+            "description": "Default false. When UIA/message paths fail, move the real cursor and use SendInput."
+          },
+          "context_menu": {
+            "type": "boolean",
+            "description": "Default false. After a right-button message click, also send WM_CONTEXTMENU with screen coordinates. Needed by legacy/self-drawn trees that only react to WM_CONTEXTMENU."
+          },
+          "interval_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 1000,
+            "description": "Default 50. Gap between clicks in a multi-click on channel=input; raise it for slow self-drawn controls."
+          },
+          "settle_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2000,
+            "description": "Default 0. Extra wait between clicks before checking for a new top-level window."
+          },
+          "abort_on_window_change": {
+            "type": "boolean",
+            "description": "Default true for clicks>1. Abort remaining clicks when the first click opens a new top-level window; the response reports opened_dialog."
+          },
+          "observe": {
+            "type": "boolean",
+            "description": "Default true: capture a small before/after diff and return observed.changed."
+          },
+          "allow_destructive": {
+            "type": "boolean",
+            "description": "Default false. Required when the hit test finds a close/delete/clear target (or the click lands in a tab's right-edge close hot zone)."
+          }
+        },
+        "required": [
+          "x",
+          "y"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "x": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "y": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "button": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clicks": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inject_ms": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "verified": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "keep_foreground": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observed": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "hit_element": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "hit_source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "focus_before": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "focus_after": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "focus_changed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "delivery": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suspect_noop": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "clicks_done": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "aborted": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "opened_dialog": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "hit_match": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Always null for coordinate clicks: there is no target ref to compare against."
+          },
+          "bounds_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the hit bounds came from: uia/window."
+          },
+          "dpi_scale": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "DPI scale of the clicked window (GetDpiForWindow / 96)."
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "click_ref",
+      "title": "Click element by ref",
+      "description": "Click a control by element_ref. auto first tries UIA Invoke/Toggle/Select, then message click at the control center; channel=input moves the real cursor. fallback_input=true (or VSP_INPUT_AUTOFALLBACK=1) enables SendInput after UIA/message fail. Prefer this over coordinate clicks.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "uia",
+              "message",
+              "input"
+            ]
+          },
+          "keep_foreground": {
+            "type": "boolean"
+          },
+          "fallback_input": {
+            "type": "boolean",
+            "description": "Default false. When UIA/message paths fail, move the real cursor and use SendInput."
+          },
+          "allow_destructive": {
+            "type": "boolean",
+            "description": "Default false. Required when the target is a close/delete/clear control."
+          },
+          "at": {
+            "type": "string",
+            "enum": [
+              "center",
+              "label",
+              "value"
+            ],
+            "description": "Default center. label/value click left 25% / right 75%; useful for property-grid label/value cells."
+          },
+          "select_only": {
+            "type": "boolean",
+            "description": "Default false. Force SelectionItem.Select or Focus; never Invoke/Toggle/Legacy and never fall back to coordinate clicks."
+          },
+          "max_attempts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3,
+            "description": "Default 2. Retry with the remaining at positions when the hit element does not match the target."
+          }
+        },
+        "required": [
+          "ref"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clicked": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pattern": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refreshed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "bounds": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "observed": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "hit_element": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "suspect_noop": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "attempts": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "integer"
+                },
+                "y": {
+                  "type": "integer"
+                },
+                "at": {
+                  "type": "string",
+                  "enum": [
+                    "center",
+                    "label",
+                    "value"
+                  ]
+                },
+                "method": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "hit_element": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "additionalProperties": true
+                },
+                "hit_match": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "hit_match": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when the hit/runtime_id matches the target ref; false when it landed elsewhere."
+          },
+          "hit_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "uia/msaa/window."
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "click_text",
+      "title": "Click text on screen",
+      "description": "OCR the virtual display (or a region), find the first line containing text, click its center and return the before/after diff. Fallback for canvas apps where click_ref cannot find the element. fallback_input=true (or VSP_INPUT_AUTOFALLBACK=1) enables SendInput after UIA/message fail.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "region": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ]
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "uia",
+              "message",
+              "input"
+            ]
+          },
+          "keep_foreground": {
+            "type": "boolean"
+          },
+          "fallback_input": {
+            "type": "boolean",
+            "description": "Default false. When UIA/message paths fail, move the real cursor and use SendInput."
+          },
+          "require_unique": {
+            "type": "boolean",
+            "description": "Fail with E_MULTIPLE_MATCHES when more than one line matches."
+          },
+          "observe": {
+            "type": "boolean"
+          },
+          "allow_destructive": {
+            "type": "boolean",
+            "description": "Default false. Required when the OCR match lands on a close/delete/clear control."
+          },
+          "upscale": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4,
+            "description": "Default 0 (auto): 2x/3x/4x for small regions before OCR. 1 disables; 2-4 force the factor."
+          },
+          "on_out_of_bounds": {
+            "type": "string",
+            "enum": [
+              "clip",
+              "error"
+            ],
+            "description": "Default clip: intersect the region with the virtual display and return clipped=true. error restores E_OUT_OF_BOUNDS."
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "found": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "x": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "y": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "bounds": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "ambiguous": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "matches": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observed": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "hit_element": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "upscale": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "clipped": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "close_tab",
+      "title": "Close tab",
+      "description": "Close a tab by name. Requires allow_destructive=true. Prefers the tab's close button; if the app does not expose one, selects the tab and sends Ctrl+W.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "name_match": {
+            "type": "string",
+            "enum": [
+              "exact",
+              "contains",
+              "regex"
+            ]
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "allow_destructive": {
+            "type": "boolean"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "closed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bounds": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "copy_text",
+      "title": "Copy text",
+      "description": "Select and copy text from an element. copy_mode=row clicks the label cell and Ctrl+C (the property-grid workflow), cell selects the value cell, raw copies whatever is focused. Returns raw text plus parsed name/value pairs and the clipboard sequence. Clipboard is restored by default.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "label_ref": {
+            "type": "string"
+          },
+          "value_ref": {
+            "type": "string"
+          },
+          "copy_mode": {
+            "type": "string",
+            "enum": [
+              "row",
+              "cell",
+              "raw"
+            ]
+          },
+          "select_all": {
+            "type": "boolean"
+          },
+          "wait_ms": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 5000
+          },
+          "restore_clipboard": {
+            "type": "boolean"
+          },
+          "allow_non_text": {
+            "type": "boolean"
+          },
+          "pid": {
+            "type": "integer"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "raw": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parsed": {
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "sequence": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "changed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bounds": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "warnings": {
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "ensure_display",
+      "title": "Ensure Display",
+      "description": "Mount or heal the virtual display and return the refreshed environment. In physical mode this returns the primary work area without touching the VDD. This is a write tool; get_environment is read-only and never mounts the display implicitly.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "display_mode": {
+            "type": "string"
+          },
+          "display_state": {
+            "type": "string"
+          },
+          "display_ready": {
+            "type": "boolean"
+          },
+          "overall_ready": {
+            "type": "boolean"
+          },
+          "isolated": {
+            "type": "boolean"
+          },
+          "virtual_display": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "virtual_screen": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "work_area": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "desktop_bounds": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "ensure_on_display",
+      "title": "Ensure on display",
+      "description": "Move a tracked window (or a ref’s window) back onto the virtual display, preserving size and clamping when it is larger. Semantic reads work off-screen, but screenshots, OCR, coordinate input, keyboard input, and clipboard copy still require on-display.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "hwnd": {
+            "type": "integer"
+          },
+          "pid": {
+            "type": "integer"
+          },
+          "move": {
+            "type": "boolean",
+            "description": "Legacy alias: when mode is omitted, true means move and false means none."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "move",
+              "restore",
+              "none"
+            ],
+            "description": "move clamps onto the virtual display; restore applies the captured original placement; none only reports. Default derives from move."
+          },
+          "guard": {
+            "type": "boolean",
+            "description": "Enable per-window position guard for this tracked window."
+          },
+          "guard_ttl_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600000,
+            "description": "Optional guard TTL. 0 means no TTL."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "pid": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "hwnd": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "on_display": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "moved": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "display_index": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "bounds": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "guard": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "guard_ttl_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "expand_element",
+      "title": "Expand element",
+      "description": "Expand a tree node, combo box, or property row through ExpandCollapsePattern. Unlike invoke_element it never triggers a button default action.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expanded": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "pattern": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "find_element",
+      "title": "Find element",
+      "description": "Find UI Automation elements and return refs, bounds, state and snapshot_id. Falls back to MSAA when a window exposes no UIA content (Office legacy dialogs). control_type must be a valid UIA control type. role=document_body maps the document text surface.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "name_match": {
+            "type": "string",
+            "enum": [
+              "exact",
+              "contains",
+              "regex"
+            ]
+          },
+          "control_type": {
+            "type": "string",
+            "description": "UIA control type, e.g. Button, Edit, Document."
+          },
+          "automation_id": {
+            "type": "string"
+          },
+          "within": {
+            "type": "string",
+            "description": "Container element_ref. Search only inside this element's subtree; the container must belong to the same tracked app. UIA-only (no MSAA fallback)."
+          },
+          "new_snapshot": {
+            "type": "boolean",
+            "description": "Default false. When true, advance to a new snapshot generation before searching so results match a fresh snapshot. Older refs may become stale."
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "app",
+              "snapshot"
+            ],
+            "description": "Default app: search all top-level windows of the tracked app. snapshot: only search the current snapshot root window. Use outside_snapshot/sources to detect results from other windows."
+          },
+          "root_strategy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "main",
+              "active_popup",
+              "largest"
+            ],
+            "description": "Default auto: modal/owned dialog if present, otherwise the main window."
+          },
+          "backend": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "uia",
+              "msaa"
+            ],
+            "description": "Default auto: UIA then MSAA fallback. msaa forces the MSAA walker for the whole app window (within is rejected); uia disables fallback."
+          },
+          "freshness": {
+            "type": "string",
+            "enum": [
+              "live",
+              "stable",
+              "cached"
+            ],
+            "description": "Default live: read current properties without the UIA cache. stable samples twice within quiet_ms and returns stable=false on change. cached uses FindAllBuildCache."
+          },
+          "refresh": {
+            "type": "boolean",
+            "description": "Default false. Force a new snapshot generation and refresh matched elements."
+          },
+          "quiet_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2000
+          },
+          "include_values": {
+            "type": "boolean",
+            "description": "Default false. Include the current value for each matched element without clipboard/OCR."
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "document",
+              "document_body"
+            ]
+          },
+          "prefer": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "first",
+              "focused",
+              "largest",
+              "last"
+            ]
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "all": {
+            "type": "boolean"
+          },
+          "max_results": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "include_offscreen": {
+            "type": "boolean"
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "snapshot_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "control_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bounds": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "offscreen": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "matches": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "elements": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "hwnd": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "outside_snapshot": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "snapshot_age_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "snapshot_root_hwnd": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sources": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Value source when include_values=true: uia-value/uia-text/uia-legacy/label/none."
+          },
+          "readable": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True only when include_values=true and a real value/text was read."
+          },
+          "stable": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "freshness=stable only: false when the fingerprint changed within quiet_ms."
+          },
+          "warnings": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "snapshot_generation": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "gesture",
+      "title": "Gesture",
+      "description": "Composite mouse action: drag, scroll or move. Message mode cannot drag across windows; use mode=input for drags (this tool uses `mode`, not `channel`).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "drag",
+              "scroll",
+              "move"
+            ]
+          },
+          "from": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
+          },
+          "to": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
+          },
+          "dx": {
+            "type": "integer"
+          },
+          "dy": {
+            "type": "integer"
+          },
+          "button": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "middle"
+            ]
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 20,
+            "maximum": 5000
+          },
+          "observe": {
+            "type": "boolean",
+            "description": "Default true: capture a before/after diff and return observed.changed."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "message",
+              "input"
+            ]
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "to": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "dx": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "dy": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "button": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verified": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "inject_ms": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "observed": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "get_element_text",
+      "title": "Get text",
+      "description": "Read text through TextPattern then ValuePattern. Use it to verify what you typed.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "max_chars": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65536
+          },
+          "allow_clipboard": {
+            "type": "boolean",
+            "description": "When all semantic providers fail, copy the element and read the clipboard."
+          }
+        },
+        "required": [
+          "ref"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "length": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "get_environment",
+      "title": "Environment",
+      "description": "Read display topology, work area, foreground window and session state. This tool is read-only and never mounts/heals the display; call ensure_display for that. virtual_screen is the current virtual display rect (not the desktop union); desktop_bounds is the whole desktop and is diagnostic only; work_area is the boundary used by automation. foreground always reports hwnd/pid/process/elevated; titles are only included for tracked windows.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ensure": {
+            "type": "boolean",
+            "description": "Deprecated and ignored; get_environment is read-only. Use ensure_display."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "virtual_display": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "session": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "foreground": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "primary": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "virtual_screen": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "screen_lease": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "apps": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "pid": {
+                  "type": "integer"
+                },
+                "hwnd": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "on_display": {
+                  "type": "boolean"
+                },
+                "ownership": {
+                  "type": "string"
+                },
+                "close_policy": {
+                  "type": "string"
+                },
+                "owner_alive": {
+                  "type": "boolean"
+                },
+                "windows": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "hwnd": {
+                        "type": "integer"
+                      },
+                      "title": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "class": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "is_dialog": {
+                        "type": "boolean"
+                      },
+                      "original_bounds": {
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
+                      "current_bounds": {
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
+                      "position_guard": {
+                        "type": "boolean"
+                      },
+                      "on_display": {
+                        "type": "boolean"
+                      },
+                      "alive": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": true
+                  }
+                }
+              },
+              "additionalProperties": true
+            }
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "get_log",
+      "title": "Get log",
+      "description": "Read recent in-memory or file log entries, filtered by level/contains. Use it after E_INTERNAL or E_TIMEOUT.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tail": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "memory",
+              "file",
+              "both"
+            ]
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "DEBUG",
+              "INFO",
+              "WARN",
+              "ERROR"
+            ]
+          },
+          "contains": {
+            "type": "string"
+          },
+          "include_other_clients": {
+            "type": "boolean",
+            "description": "Include entries owned by other MCP clients. Default false."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entries": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "file_entries": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "last_error": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "get_processes",
+      "title": "Get process snapshot",
+      "description": "Read-only process snapshot for long-running tasks (installers, builds, simulators). Filter by name substring or pid. Returns pid/name/session_id/elevated/started_at/uptime, and optionally the process's top-level windows. Use wait_for(condition.type=process) to block until a process exits instead of polling from the host shell. Exposes process names for the whole session; run in a trusted environment.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Process name substring, with or without .exe."
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "include_windows": {
+            "type": "boolean",
+            "description": "Default false. Include window_count and the largest window (hwnd/title/class). Enabling it costs one window enumeration per call."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "processes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "filtered": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "get_ui_tree",
+      "title": "UI tree",
+      "description": "Read the pruned semantic tree of the tracked window. Nodes carry refs. By default it reuses the current snapshot generation, so existing refs stay valid; pass new_snapshot=true to invalidate old refs.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "max_depth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "interactive_only": {
+            "type": "boolean"
+          },
+          "max_nodes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1024
+          },
+          "root": {
+            "type": "string"
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "text"
+            ],
+            "description": "text is the compact line format."
+          },
+          "new_snapshot": {
+            "type": "boolean",
+            "description": "Advance the ref generation. Default false: keep existing refs valid."
+          },
+          "time_budget_ms": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 60000,
+            "description": "Per-call traversal budget. Default 3000."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Numeric DFS offset returned as next_cursor. Rebuilds the tree and returns the next page."
+          },
+          "root_strategy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "main",
+              "active_popup",
+              "largest"
+            ],
+            "description": "Default auto: modal/owned dialog if present, otherwise the main window."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tree": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nodes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "truncated_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max_nodes_effective": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_nodes_clamped": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "ref_capacity": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "snapshot_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "new_snapshot": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "root_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated_at_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Last ref included in the returned tree when truncated=true."
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "invoke_element",
+      "title": "Invoke element",
+      "description": "Invoke a control by ref. auto tries Invoke/Toggle/SelectionItem/ExpandCollapse/Legacy; pattern=default focuses and presses Space/Enter (useful for tree nodes).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "invoke",
+              "toggle",
+              "select",
+              "selectionitem",
+              "expand",
+              "expandcollapse",
+              "legacy",
+              "default",
+              "defaultaction",
+              "open"
+            ]
+          },
+          "allow_click": {
+            "type": "boolean",
+            "description": "Allow message click fallback."
+          },
+          "allow_destructive": {
+            "type": "boolean",
+            "description": "Allow invoking a control classified as destructive (close/delete/clear)."
+          },
+          "select_text": {
+            "type": "string",
+            "description": "Expand the control, find a descendant list item with this exact name, and select it. Returns E_MULTIPLE_MATCHES with candidates when ambiguous."
+          }
+        },
+        "required": [
+          "ref"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "invoked": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "pattern": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verified": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "launch_or_place_app",
+      "title": "Launch or attach app",
+      "description": "Start an application or attach to an existing window, move it onto the virtual display and maximize it. Returns pid/hwnd plus any owned dialogs discovered at attach time. If the process starts but shows no window (console/launcher/silent installer), returns launched=true with window=false plus alive/exit_code and keeps the process running (on_no_window=leave) without adding it to the job; on_no_window=kill terminates it. Prefer path for a new instance; window/hwnd only when you intentionally take over a running app. Single-instance apps may fall back to adopting an existing window: check `reused` and `warnings`; an adopted window is only moved back on release, never closed. Windows 11 Notepad can restore the previous session's tabs when launched without args; pass `args` or confirm the title with snapshot before typing. Set `place=false` to keep the current bounds (input tools may then reject the window if it is not on the virtual display); set `maximize=false` to move without maximizing.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Executable path."
+          },
+          "window": {
+            "type": "string",
+            "description": "Attach by window title. Ignores new_instance."
+          },
+          "args": {
+            "type": "string"
+          },
+          "wait_ms": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 60000
+          },
+          "new_instance": {
+            "type": "boolean",
+            "description": "Default true: dedicated/new window."
+          },
+          "ensure_document": {
+            "type": "boolean",
+            "description": "Default true. Word: Ctrl+N. PowerPoint: Ctrl+N then the blank-presentation tile. PowerPoint/Excel report document_ready_reason; apps without modeling return document_ready=null."
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Attach by process id (most precise)."
+          },
+          "hwnd": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Attach by window handle (dialogs/owned popups of a tracked app, or any top-level window). Takes precedence over path/window/pid."
+          },
+          "place": {
+            "type": "boolean",
+            "description": "Default true: move the window onto the virtual display. false keeps the current bounds; input tools may reject a window left on another monitor."
+          },
+          "maximize": {
+            "type": "boolean",
+            "description": "Default true: maximize after moving. false moves/resizes to the virtual display without maximizing."
+          },
+          "on_no_window": {
+            "type": "string",
+            "enum": [
+              "leave",
+              "kill",
+              "fail"
+            ],
+            "description": "Default leave. leave keeps a windowless process running (console/launcher/installer; not added to the job); kill terminates its process tree; fail returns E_NO_WINDOW with candidate_windows without killing it."
+          },
+          "lifecycle": {
+            "type": "string",
+            "enum": [
+              "session",
+              "detached"
+            ],
+            "description": "Default session: the process joins the kill-on-close job and is released with the session. detached: do not join the job; the process survives daemon crash/exit and release only restores its placement. Only affects newly started processes."
+          },
+          "fit": {
+            "type": "string",
+            "enum": [
+              "clamp",
+              "keep"
+            ],
+            "description": "Default clamp: if the placed window is larger than the virtual display, resize it to fit and report a warning. keep preserves the app size; read tools can still clip regions."
+          },
+          "position_guard": {
+            "type": "boolean",
+            "description": "Keep the window on the virtual display: a 500ms daemon poll moves it back if the app relocates itself. Use ensure_on_display(guard=true) to enable it later."
+          },
+          "takeover": {
+            "type": "boolean",
+            "description": "Default false. Take over a tracked app owned by another live client; old client refs are dropped."
+          },
+          "attach_only": {
+            "type": "boolean",
+            "description": "Default false. Register the window without moving, maximizing, adding to the job, or closing it."
+          },
+          "ownership": {
+            "type": "string",
+            "enum": [
+              "attached",
+              "managed",
+              "ephemeral",
+              "detached"
+            ],
+            "description": "Default by source: newly started dedicated instances are ephemeral; attached/reused windows are attached; lifecycle=detached becomes detached. ephemeral defaults close_policy=on_vsp_exit; detached never joins the job."
+          },
+          "position_guard_ttl_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600000,
+            "description": "Optional position guard TTL. 0 means no TTL."
+          },
+          "close_on_release": {
+            "type": "boolean",
+            "description": "Compatibility field. Default unset: new instances use on_vsp_exit; attached/reused windows use never. true maps to on_release; false maps to never; an explicit close_policy wins."
+          },
+          "close_policy": {
+            "type": "string",
+            "enum": [
+              "never",
+              "on_release",
+              "on_disconnect",
+              "on_daemon_exit",
+              "on_vsp_exit"
+            ],
+            "description": "Default never for attached/managed/detached; ephemeral defaults on_vsp_exit. on_release closes only on explicit release; on_disconnect only when the client disconnects; on_daemon_exit only when the daemon exits; on_vsp_exit closes on release, disconnect, or daemon exit. close_on_release=true maps to on_release; false maps to never; explicit close_policy wins."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "launched": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "new_instance": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "reused": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "pid": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "hwnd": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "maximized": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "document_ready": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "document_ready_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dialogs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "warnings": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "window": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "alive": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "exit_code": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "detached": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "fit_adjusted": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "requested_bounds": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "applied_bounds": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "lease_input",
+      "title": "Lease input focus",
+      "description": "Acquire a session-level input/foreground lease. While active, the focus guard does not return focus between tool calls; input tools share the same foreground. Release restores the previous foreground. TTL is 1-600 seconds (default 30).",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "acquire",
+              "release",
+              "renew",
+              "status"
+            ]
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "ttl_ms": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 600000
+          },
+          "exclusive": {
+            "type": "boolean",
+            "description": "Default false. Reserved for exclusive foreground ownership; false only suppresses focus return between calls."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Default false. Take over a conflicting lease held by another client."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "lease_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pid": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "hwnd": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "expires_in_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "active": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "exclusive": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "list_windows",
+      "title": "List top-level windows",
+      "description": "Read-only triage of visible top-level windows. Returns hwnd/pid/process/class/bounds, whether the window is on this session's virtual display, whether its pid is tracked by this session, and whether it runs at a higher integrity level. title_contains always matches the real title; titles of unmanaged windows stay redacted by default (title_redacted=true, title_match=true when the filter matched), and include_titles=true reveals them explicitly. Use it before launch_or_place_app(hwnd=...) when a dialog or popup is not reachable through snapshot.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "tracked",
+              "unmanaged"
+            ],
+            "description": "Default all. tracked = pid belongs to a tracked app; unmanaged = everything else."
+          },
+          "include_offscreen": {
+            "type": "boolean",
+            "description": "Default true. false only returns windows whose center is on the virtual display."
+          },
+          "title_contains": {
+            "type": "string",
+            "description": "Case-insensitive substring filter on the real title. Matches unmanaged windows too; use title_match to see whether a redacted title matched."
+          },
+          "include_titles": {
+            "type": "boolean",
+            "description": "Default false. true returns real titles for unmanaged windows; this may leak document/mail titles from the user's desktop."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "windows": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "display": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "match_visual",
+      "title": "Match visual",
+      "description": "Locate pixels on the virtual display: color connected components, single pixel, or PNG template match. Template matching is done at capture pixel scale; if the template comes from a different render scale/DPI, pass scales (0.5-2.0, default [1], max 5) to search.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "template",
+              "color",
+              "pixel"
+            ]
+          },
+          "target": {
+            "description": "color: #RRGGBB; pixel: {x,y}; template: base64 PNG"
+          },
+          "target_path": {
+            "type": "string"
+          },
+          "region": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ]
+          },
+          "tolerance": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "threshold": {
+            "type": "number",
+            "minimum": 0.3,
+            "maximum": 1
+          },
+          "scales": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 2
+            },
+            "maxItems": 5,
+            "description": "Template scales to try, e.g. [0.75,1,1.25]; default [1]."
+          },
+          "max_results": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "min_pixels": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_area_ratio": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1
+          },
+          "exclude_border": {
+            "type": "boolean"
+          },
+          "require_unique": {
+            "type": "boolean"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "found": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "x": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "y": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "matches": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "threshold": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "template": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "scale": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "press_keys",
+      "title": "Press keys",
+      "description": "Send one key combination or a sequence of combinations inside one foreground lease. keys accepts a string (\"Ctrl+End\") or an array of one combination ([\"Ctrl\",\"End\"]); sequence is a list of combinations ([\"Ctrl+A\",\"Ctrl+C\"]). System shortcuts (Win+*, Alt+Tab, Ctrl+Esc and variants) are rejected unless allow_system_keys=true.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "keys": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ],
+            "description": "One combination. An array is joined with '+', so [\"Ctrl\",\"End\"] means Ctrl+End, not two presses."
+          },
+          "sequence": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "description": "Multiple combinations sent in order; each item is one combination."
+          },
+          "hold_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "repeat": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "delay_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5000
+          },
+          "keep_foreground": {
+            "type": "boolean"
+          },
+          "allow_system_keys": {
+            "type": "boolean"
+          },
+          "observe": {
+            "type": "boolean",
+            "description": "Default true: capture a before/after diff and return observed.changed."
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "hwnd": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Target a specific tracked top-level window (for example a dialog). The window is brought to the foreground before keys are sent."
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "app",
+              "current_dialog",
+              "foreground"
+            ],
+            "description": "Default app. current_dialog resolves the active modal/owned dialog on every call, so a changing hwnd does not need to be looked up manually."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "keys": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "target_pid": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "inject_ms": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "keep_foreground": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "verified": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "observed": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "read_clipboard",
+      "title": "Read clipboard",
+      "description": "Read the current clipboard text and sequence number. Sequence lets a caller prove that a later Ctrl+C actually changed the clipboard instead of reusing stale text.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sequence": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "length": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "has_non_text": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "changed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "read_element",
+      "title": "Read element",
+      "description": "Read one element's full semantic state in a single call: value/text/help_text/item_status, toggle/selected/expanded, enabled/visible/offscreen, focus, patterns, source/confidence, bounds. Values follow UIA Text/Value/Legacy/property -> MSAA -> Win32. Password controls never return values.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "string",
+            "enum": [
+              "live",
+              "stable",
+              "cached"
+            ]
+          },
+          "quiet_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2000
+          },
+          "backend": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "uia",
+              "msaa",
+              "win32"
+            ]
+          },
+          "allow_clipboard": {
+            "type": "boolean"
+          },
+          "max_chars": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65536
+          },
+          "msaa_max_depth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32
+          }
+        },
+        "required": [
+          "ref"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confidence": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "readable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "password": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "observed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "age_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "bounds": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "bounds_physical": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "bounds_source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dpi_scale": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "read_property_grid",
+      "title": "Read property grid",
+      "description": "Read a PropertyGrid or label/value panel as rows. Handles whole-row custom elements, label/value cell rows, and MSAA-only values. When a row has no semantic value and reveal=auto (default), it selects the row to expose the in-place editor; reveal=never keeps the call purely semantic. For large grids it scrolls the container with UIA ScrollPattern from the top and accumulates rows (row_select_autoscroll_pages; row_select_autoscroll_incomplete if the cap is reached). When a row still has no value, allow_clipboard=true copies the row (copy_mode=row) and parses name<TAB>value. This is the intended replacement for external PowerShell clipboard scraping.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "root_ref": {
+            "type": "string"
+          },
+          "pid": {
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "uia",
+              "msaa",
+              "clipboard"
+            ]
+          },
+          "max_rows": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "row_start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "allow_clipboard": {
+            "type": "boolean"
+          },
+          "copy_mode": {
+            "type": "string",
+            "enum": [
+              "row",
+              "cell",
+              "raw"
+            ]
+          },
+          "include_types": {
+            "type": "boolean"
+          },
+          "freshness": {
+            "type": "string",
+            "enum": [
+              "live",
+              "stable"
+            ]
+          },
+          "quiet_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2000
+          },
+          "reveal": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "never"
+            ],
+            "description": "Default auto: select rows that lack semantic values to expose the editor. never: never inject input. Top-level read-only calls default to never; nested run_actions steps must pass reveal=never."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rows": {
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "row_count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "row_start": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "stable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "snapshot_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "warnings": {
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "read_screen_text",
+      "title": "Read screen text (OCR)",
+      "description": "OCR the virtual display or a region with the built-in Windows OCR engine. Use it for canvas apps (PowerPoint, charts, games) where UIA exposes no text. Optional query filters lines by substring.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "region": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ]
+          },
+          "query": {
+            "type": "string"
+          },
+          "max_lines": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "upscale": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4,
+            "description": "Default 0 (auto): 2x/3x/4x for small regions before OCR. 1 disables; 2-4 force the factor. Coordinates are mapped back to screen pixels."
+          },
+          "on_out_of_bounds": {
+            "type": "string",
+            "enum": [
+              "clip",
+              "error"
+            ],
+            "description": "Default clip: intersect the region with the virtual display and return clipped=true. error restores E_OUT_OF_BOUNDS."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "locate",
+              "verbatim"
+            ],
+            "description": "locate (default) returns lines for clicking. verbatim requires a high-precision OCR engine; without one it returns E_OCR_ENGINE_MISSING instead of low-confidence text."
+          },
+          "lang": {
+            "type": "string",
+            "description": "Optional language tag, e.g. zh-Hans or en-US. Verbose OCR selects the matching Paddle model."
+          },
+          "joiner": {
+            "type": "string",
+            "enum": [
+              "space",
+              "auto",
+              "none"
+            ],
+            "description": "Default space. auto omits spaces for CJK; none removes spaces."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "engine": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lines": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "matches": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "returned": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "region": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "duration_ms": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "upscale": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "clipped": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "ocr_source_width": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ocr_source_height": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ocr_scaled_width": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ocr_scaled_height": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "accuracy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confidence": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "read_table",
+      "title": "Read table",
+      "description": "Read a UIA table/grid into row objects. Uses GridPattern when available (rows/columns/items) and TablePattern column headers; falls back to grouping DataItem descendants by bounds. Supports column filtering, row offset and cell limits. mode=label_value routes to the property-grid reader without input injection (reveal=never); use read_property_grid reveal=auto when a grid needs row selection to expose values. Use this instead of Ctrl+A/C clipboard copies or a full tree snapshot.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "root_ref": {
+            "type": "string",
+            "description": "Optional table or container element_ref. Omit to search the tracked app for a table."
+          },
+          "within": {
+            "type": "string",
+            "description": "Optional container element_ref; same semantics as find_element.within. root_ref takes precedence."
+          },
+          "name": {
+            "type": "string"
+          },
+          "name_match": {
+            "type": "string",
+            "enum": [
+              "exact",
+              "contains",
+              "regex"
+            ]
+          },
+          "control_type": {
+            "type": "string",
+            "description": "Table/DataGrid/List. Omit to try all three."
+          },
+          "automation_id": {
+            "type": "string"
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Candidate index after sorting by area when root_ref is omitted."
+          },
+          "max_rows": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "row_start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "include_header": {
+            "type": "boolean",
+            "description": "Default true. When false, columns is returned empty; row objects still use header names as keys when available."
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "description": "Only return these columns (case-insensitive exact match). Omit for all."
+          },
+          "max_cells": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20000
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "label_value"
+            ],
+            "description": "label_value routes to the property-grid reader with the same LabelValueParser and reveal=never (no input injection)."
+          },
+          "backend": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "uia",
+              "msaa",
+              "clipboard"
+            ]
+          },
+          "freshness": {
+            "type": "string",
+            "enum": [
+              "live",
+              "stable"
+            ]
+          },
+          "quiet_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2000
+          },
+          "allow_clipboard": {
+            "type": "boolean"
+          },
+          "copy_mode": {
+            "type": "string",
+            "enum": [
+              "row",
+              "cell",
+              "raw"
+            ]
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "table_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "control_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "columns": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "rows": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "row_count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "column_count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "snapshot_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "refresh_element",
+      "title": "Refresh element",
+      "description": "Re-resolve an element_ref by runtime id or fingerprint and return the current runtime_id and bounds. Use it after an application redraws or when a click target may have moved.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refreshed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "runtime_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bounds": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "release_environment",
+      "title": "Release environment",
+      "description": "End the debug session: restore window placement, close only processes this session started, optionally remove the virtual display. on_dirty controls unsaved content. Default is abort: unsaved windows are kept and the display stays mounted. force/discard require allow_data_loss=true.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "keep_display": {
+            "type": "boolean",
+            "description": "Default true."
+          },
+          "on_dirty": {
+            "type": "string",
+            "enum": [
+              "force",
+              "discard",
+              "save",
+              "abort"
+            ],
+            "description": "Default abort."
+          },
+          "allow_data_loss": {
+            "type": "boolean",
+            "description": "Required for on_dirty=force/discard when a tracked app may have unsaved content."
+          },
+          "close_policy": {
+            "type": "string",
+            "enum": [
+              "never",
+              "on_release",
+              "on_disconnect",
+              "on_daemon_exit"
+            ],
+            "description": "Override the per-app close policy for this release call. on_release closes started apps now; never/on_disconnect/on_daemon_exit keep them here."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "released": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "display_removed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "display_kept": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "on_dirty": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "restored_pids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "closed_pids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "forced_pids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "kept_pids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "saved_pids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "discarded_pids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "memory": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "warnings": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "run_actions",
+      "title": "Run actions",
+      "description": "Run a whitelisted sequence of existing actions in one call. Supports read-only batches (select_element/read_element/read_property_grid/read_table), variable capture with as/collect, and for_each loops. total_timeout_ms overrides the tool-level timeout for long batches. No shell or arbitrary script.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "steps"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "required": [
+                "action"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "description": "Whitelisted action name: read_element/read_property_grid/read_table/read_clipboard/copy_text/wait_for_clipboard_change/refresh_element/select_element/expand_element/click/click_ref/click_text/gesture/invoke_element/set_element_value/get_element_text/press_keys/type_text/wait_for/assert_region/match_visual/find_element/snapshot/capture_screen/select_tab/close_tab/get_environment/list_windows/get_processes/get_ui_tree/read_screen_text."
+                },
+                "args": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "as": {
+                  "type": "string",
+                  "description": "Store this step's structured result under a variable name; later args can use ${name} or ${name.field}."
+                },
+                "collect": {
+                  "type": "string",
+                  "description": "Append this step's result to the named collected array."
+                },
+                "for_each": {
+                  "oneOf": [
+                    {
+                      "type": "array",
+                      "items": {}
+                    },
+                    {
+                      "type": "string",
+                      "description": "A complete ${variable} expression resolving to an array."
+                    }
+                  ],
+                  "description": "Run this step once per item; the current item is bound to item_as (default: item). as stores this step's aggregate result."
+                },
+                "item_as": {
+                  "type": "string",
+                  "description": "Loop item variable name. Default: item. Do not use as for the item."
+                },
+                "max_iterations": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2000,
+                  "description": "Default 200. Maximum loop iterations."
+                },
+                "continue_on_error": {
+                  "type": "boolean"
+                },
+                "timeout_ms": {
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 120000,
+                  "description": "Default 15000. Best-effort cooperative timeout; handlers that honor cancellation stop, others may finish after the budget."
+                }
+              }
+            }
+          },
+          "stop_on_error": {
+            "type": "boolean"
+          },
+          "lease_ms": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 600000
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "total_timeout_ms": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 600000,
+            "description": "Override the tool-level outer timeout for this batch (default descriptor 120000)."
+          },
+          "max_output_bytes": {
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 10485760,
+            "description": "When the batch JSON exceeds this size, return a truncated summary instead of an oversized payload."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "completed": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "aborted_at": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "elapsed_ms": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "steps": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "collected": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "output_truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "output_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "run_script",
+      "title": "Run script",
+      "description": "Run a temporary PowerShell script with the current user token. Disabled unless the server was started with --allow-script. Output is UTF-8 and truncated to 64KB.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 120000
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stdout": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stderr": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "exit_code": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "timed_out": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "select_element",
+      "title": "Select element",
+      "description": "Select, focus, or expand an element through SelectionItem/Focus/ExpandCollapse patterns. This is a read-only inspection action: it never invokes a button’s default action, so it is allowed in --read-only sessions.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string",
+            "enum": [
+              "select",
+              "focus",
+              "expand"
+            ]
+          },
+          "allow_destructive": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ref"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "selected": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "focused": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "expanded": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "pattern": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "select_tab",
+      "title": "Select tab",
+      "description": "Select a tab by name using UIA SelectionItemPattern/Invoke. Falls back to clicking the tab center. Use this instead of coordinate clicks near tab close buttons.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "name_match": {
+            "type": "string",
+            "enum": [
+              "exact",
+              "contains",
+              "regex"
+            ]
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "closed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bounds": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "set_display",
+      "title": "Resize virtual display",
+      "description": "Change the virtual display geometry at runtime (800-3840 x 600-2160, refresh 30-240) without restarting the daemon or changing the primary monitor. Changes the shared display for all clients in this profile; the display topology changes once, so the user may see a brief flicker. On failure the previous geometry is restored and E_DISPLAY_MODE is returned. reposition=true (default) moves tracked windows that would fall outside back inside.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "width",
+          "height"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "width": {
+            "type": "integer",
+            "minimum": 800,
+            "maximum": 3840
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 600,
+            "maximum": 2160
+          },
+          "refresh": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 240,
+            "description": "Default 60."
+          },
+          "reposition": {
+            "type": "boolean",
+            "description": "Default true: move tracked windows that would fall outside the new display back inside it."
+          },
+          "fit_windows": {
+            "type": "boolean",
+            "description": "Default false (or VSP_FIT_MANAGED_WINDOWS=1). When true, tracked windows larger than the new display are resized to fit and their placement is updated."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "x": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "y": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "dpi": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "repositioned": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "fit_windows": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "fitted": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "set_element_value",
+      "title": "Set value",
+      "description": "Write a value by ref. ValuePattern first; allow_keyboard=true falls back to typing. Overwriting non-empty content requires allow_destructive=true.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "allow_keyboard": {
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "append",
+              "insert",
+              "replace"
+            ]
+          },
+          "allow_destructive": {
+            "type": "boolean"
+          },
+          "strict_verify": {
+            "type": "boolean",
+            "description": "Default false. When true, return E_VERIFY_FAILED if the value cannot be read back after writing."
+          }
+        },
+        "required": [
+          "ref",
+          "value"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "written": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verified": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "observed_length": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "snapshot",
+      "title": "Snapshot",
+      "description": "One-call observation: compact semantic tree with refs, tracked windows, owned dialogs, focus and optional screenshot. Each call advances the ref generation: refs from an older snapshot return E_STALE_SNAPSHOT. (find_element/get_ui_tree reuse the current generation.)",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pid": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_depth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Default 4."
+          },
+          "interactive_only": {
+            "type": "boolean",
+            "description": "Default true."
+          },
+          "max_nodes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1024,
+            "description": "Default 300; max 1024 (ref capacity)."
+          },
+          "include_screenshot": {
+            "type": "boolean",
+            "description": "Default false; adds a scaled PNG."
+          },
+          "annotate": {
+            "type": "boolean",
+            "description": "Default false; draw element boxes and numbered labels on the screenshot. Implies include_screenshot."
+          },
+          "scale": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 4,
+            "description": "Screenshot scale, default 0.5. Values >1 supersample for small text."
+          },
+          "include_values": {
+            "type": "boolean",
+            "description": "Include text/value of text controls. Default true."
+          },
+          "semantic_only": {
+            "type": "boolean",
+            "description": "Do not mount/require the virtual display; skips screenshot and only reads semantics."
+          },
+          "root_strategy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "main",
+              "active_popup",
+              "largest"
+            ],
+            "description": "Default auto: modal/owned dialog if present, otherwise the main window."
+          },
+          "time_budget_ms": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 60000,
+            "description": "Tree traversal budget. Default 3000."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "snapshot_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "root_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "root_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why this root was selected: main/active_popup/largest/active_popup_toolwindow."
+          },
+          "semantic_only": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "on_display": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "tree": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nodes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "max_nodes_effective": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ref_capacity": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "windows": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "dialogs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          },
+          "foreground": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "screenshot": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "screenshot_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "screenshot_uri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "screenshot_preview": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "annotations": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {}
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "type_text",
+      "title": "Type text",
+      "description": "Type text into the focused control. auto uses a pattern write, clipboard paste for long text, or SendInput as fallback; verify=true reads back through TextPattern/ValuePattern.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "hwnd": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Target a specific tracked top-level window (for example a dialog). Must belong to a tracked app; the window is brought to the foreground before typing."
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "app",
+              "current_dialog",
+              "foreground"
+            ],
+            "description": "Default app. current_dialog resolves the active modal/owned dialog on every call, so a changing hwnd does not need to be looked up manually."
+          },
+          "verify": {
+            "type": "boolean"
+          },
+          "strict_verify": {
+            "type": "boolean",
+            "description": "Default false. When true, return E_VERIFY_FAILED if the text cannot be read back through TextPattern/ValuePattern."
+          },
+          "pace_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2000,
+            "description": "Default 0. Sleep between chunks (ms). Self-drawn grids that drop characters often need chunk_chars=1 with pace_ms=15-30."
+          },
+          "chunk_chars": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 256,
+            "description": "Chunk size in characters; default 32."
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "pattern",
+              "clipboard",
+              "keys"
+            ]
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "typed": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "verified": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inject_ms": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "observed_length": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "chunks": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "wait_for",
+      "title": "Wait for condition",
+      "description": "Poll a condition on the server inside one call. type=element|ready|color|window|process|pixel_diff|visual|text. ready = visible + responsive + stable bounds + optional element exists. Read-only: it never holds the write lock, so other observations keep working. process waits until a pid/name is running or gone (use it instead of polling from the host shell).",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "condition"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 120000
+          },
+          "interval_ms": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 2000
+          },
+          "clip": {
+            "type": "boolean",
+            "description": "Default false: text/color/pixel_diff regions outside the virtual display return E_OUT_OF_BOUNDS. true clips text/pixel_diff regions; completely outside points still fail."
+          },
+          "condition": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "element"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "control_type": {
+                    "type": "string"
+                  },
+                  "automation_id": {
+                    "type": "string"
+                  },
+                  "pid": {
+                    "type": "integer"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type",
+                  "x",
+                  "y",
+                  "value"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "color"
+                  },
+                  "x": {
+                    "type": "integer"
+                  },
+                  "y": {
+                    "type": "integer"
+                  },
+                  "value": {
+                    "type": "string"
+                  },
+                  "tolerance": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "ready"
+                  },
+                  "pid": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "control_type": {
+                    "type": "string"
+                  },
+                  "automation_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "window"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "tracked",
+                      "any"
+                    ]
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "exists",
+                      "visible",
+                      "foreground"
+                    ],
+                    "description": "Default exists."
+                  },
+                  "min_width": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "min_height": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "process"
+                  },
+                  "pid": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "running",
+                      "exited"
+                    ],
+                    "description": "Default exited: block until the process is gone."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type",
+                  "region"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "pixel_diff"
+                  },
+                  "region": {
+                    "type": "object"
+                  },
+                  "baseline_frame_id": {
+                    "type": "string"
+                  },
+                  "min_changed_ratio": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "threshold": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Deprecated alias of min_changed_ratio."
+                  },
+                  "tolerance": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "visual"
+                  },
+                  "mode": {
+                    "type": "string"
+                  },
+                  "target": {},
+                  "region": {
+                    "type": "object"
+                  },
+                  "threshold": {
+                    "type": "number"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type",
+                  "text"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "text"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "region": {
+                    "type": "object"
+                  },
+                  "pid": {
+                    "type": "integer"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "ui_idle"
+                  },
+                  "pid": {
+                    "type": "integer"
+                  },
+                  "hwnd": {
+                    "type": "integer"
+                  },
+                  "quiet_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2000
+                  },
+                  "require_responsive": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "element_stable"
+                  },
+                  "pid": {
+                    "type": "integer"
+                  },
+                  "ref": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "control_type": {
+                    "type": "string"
+                  },
+                  "automation_id": {
+                    "type": "string"
+                  },
+                  "quiet_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2000
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "element_value"
+                  },
+                  "pid": {
+                    "type": "integer"
+                  },
+                  "ref": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "control_type": {
+                    "type": "string"
+                  },
+                  "automation_id": {
+                    "type": "string"
+                  },
+                  "equals": {
+                    "type": "string"
+                  },
+                  "contains": {
+                    "type": "string"
+                  },
+                  "regex": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "satisfied": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "elapsed_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "wait_for_clipboard_change",
+      "title": "Wait for clipboard change",
+      "description": "Wait until the clipboard sequence changes from previous_sequence (or from now when omitted). Returns the current text and sequence even when the wait times out.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "previous_sequence": {
+            "type": "integer"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 30000
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sequence": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "length": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "has_non_text": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "changed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "write_clipboard",
+      "title": "Write clipboard",
+      "description": "Replace the clipboard with text. This clears images/files; use read_clipboard first and restore the text yourself when that matters.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "restore_previous": {
+            "type": "boolean",
+            "description": "Default false. Save and restore the previous clipboard text after writing."
+          },
+          "allow_non_text": {
+            "type": "boolean",
+            "description": "Default false. Allow overwriting images/files/RTF; those formats cannot be restored."
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "written": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "sequence": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "length": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "restored": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    }
+  ],
+  "tool_names_sorted": [
+    "assert_region",
+    "capture_screen",
+    "click",
+    "click_ref",
+    "click_text",
+    "close_tab",
+    "copy_text",
+    "ensure_display",
+    "ensure_on_display",
+    "expand_element",
+    "find_element",
+    "gesture",
+    "get_element_text",
+    "get_environment",
+    "get_log",
+    "get_processes",
+    "get_ui_tree",
+    "invoke_element",
+    "launch_or_place_app",
+    "lease_input",
+    "list_windows",
+    "match_visual",
+    "press_keys",
+    "read_clipboard",
+    "read_element",
+    "read_property_grid",
+    "read_screen_text",
+    "read_table",
+    "refresh_element",
+    "release_environment",
+    "run_actions",
+    "run_script",
+    "select_element",
+    "select_tab",
+    "set_display",
+    "set_element_value",
+    "snapshot",
+    "type_text",
+    "wait_for",
+    "wait_for_clipboard_change",
+    "write_clipboard"
+  ],
+  "resources": [],
+  "next_cursor": null
+}

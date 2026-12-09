@@ -140,7 +140,7 @@ internal sealed class EnvironmentReporter
 
     public EnvironmentView GetEnvironment(bool ensure)
     {
-        // get_environment 只读：不再因为 ensure=true 同步挂屏/做 IOCTL。
+        // get_environment 只读：不因 ensure=true 同步挂屏或做 IOCTL。
         // 需要挂载/自愈请显式调用 ensure_display。
         _ = ensure;
 
@@ -568,7 +568,7 @@ internal sealed class EnvironmentReporter
                 Lifetime = "host_session",
             };
 
-        // virtual_screen 是“当前虚拟屏”，不再回落到主屏/桌面并集。
+        // virtual_screen 是“当前虚拟屏”，不回落主屏/桌面并集。
         var virtualScreen = display is null
             ? new VirtualScreenView()
             : new VirtualScreenView

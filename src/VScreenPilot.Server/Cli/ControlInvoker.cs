@@ -73,7 +73,7 @@ internal static class ControlInvoker
 
         if (IsMutexHeld(profile))
         {
-            ReportInstanceBusy(profile, "已有活跃实例，但没有可用的控制管道（可能是旧版本）", log);
+            ReportInstanceBusy(profile, "已有活跃实例，但没有可用的控制管道（没有控制管道）", log);
             return 3;
         }
 
@@ -99,7 +99,7 @@ internal static class ControlInvoker
 
         if (IsMutexHeld(profile))
         {
-            ReportInstanceBusy(profile, "已有活跃实例，但没有可用的控制管道（可能是旧版本）", log);
+            ReportInstanceBusy(profile, "已有活跃实例，但没有可用的控制管道（没有控制管道）", log);
             return 3;
         }
 
@@ -122,7 +122,7 @@ internal static class ControlInvoker
 
         if (IsMutexHeld(profile))
         {
-            ReportInstanceBusy(profile, "实例存在，但没有可用的控制管道（可能是旧版本）", log);
+            ReportInstanceBusy(profile, "实例存在，但没有可用的控制管道（没有控制管道）", log);
             return 3;
         }
 
@@ -212,7 +212,7 @@ internal static class ControlInvoker
 
         if (IsMutexHeld(profile))
         {
-            ReportInstanceBusy(profile, "实例存在，但控制管道不可用（可能是旧版本）", log);
+            ReportInstanceBusy(profile, "实例存在，但控制管道不可用（没有控制管道）", log);
             return 3;
         }
 

@@ -126,7 +126,7 @@ internal static class ClipboardText
     {
         if (previous is null || previous.Text is null)
         {
-            // 原来没有文本（或只有非文本）：只能清空，非文本无法还原。
+            // 没有可还原的文本（或只有非文本）：只能清空。
             Clear();
             return;
         }

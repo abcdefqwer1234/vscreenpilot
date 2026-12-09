@@ -54,6 +54,7 @@ internal sealed class ServerHost : IDisposable
     private Timer? _heartbeat;
     private int _shutdownStarted;
     private int _exitDone;
+    private long _hostExitAtTicks;
 
     public ServerHost(ServerHostResources resources, ServerHostSettings settings)
     {
@@ -71,7 +72,8 @@ internal sealed class ServerHost : IDisposable
         _allowScript = settings.AllowScript;
         _readOnly = settings.ReadOnly;
         var facade = new SessionFacade(session);
-        _control = new ControlServer(facade, facade, log, registry, session.ProfileName, Shutdown);
+        _control = new ControlServer(
+            facade, facade, log, registry, session.ProfileName, Shutdown, NoteHostExit);
         _pipeHost = new PipeHost(session, log, resources.Trace!, session.ProfileName, _readOnly);
     }
 
@@ -365,6 +367,7 @@ internal sealed class ServerHost : IDisposable
     private void WaitForIdleExit()
     {
         int idleMs = ResolveDaemonIdleMs();
+        int hostExitMs = ResolveHostExitGraceMs();
         DateTime? idleSince = null;
 
         while (true)
@@ -374,6 +377,7 @@ internal sealed class ServerHost : IDisposable
             if (active > 0)
             {
                 idleSince = null;
+                ClearHostExit();
             }
             else if (idleMs == 0)
             {
@@ -382,8 +386,10 @@ internal sealed class ServerHost : IDisposable
             else
             {
                 idleSince ??= DateTime.UtcNow;
+                int graceMs = HasHostExit ? Math.Min(idleMs, hostExitMs) : idleMs;
 
-                if (DateTime.UtcNow - idleSince.Value >= TimeSpan.FromMilliseconds(idleMs))
+                if (graceMs == 0 ||
+                    DateTime.UtcNow - idleSince.Value >= TimeSpan.FromMilliseconds(graceMs))
                 {
                     return;
                 }
@@ -470,6 +476,41 @@ internal sealed class ServerHost : IDisposable
 
     internal int ActiveClients => _pipeHost.ActiveClients;
 
+    internal bool HasHostExit => Volatile.Read(ref _hostExitAtTicks) != 0;
+
+    internal void MarkHostExit() =>
+        Interlocked.Exchange(ref _hostExitAtTicks, DateTime.UtcNow.Ticks);
+
+    internal void ClearHostExit() =>
+        Interlocked.Exchange(ref _hostExitAtTicks, 0);
+
+    /// <summary>
+    /// proxy 在 stdin EOF 时上报“宿主已退出”。只有最后一个 MCP 客户端才能触发
+    /// 5 秒快速清理；其他客户端仍连接时忽略，避免一方退出影响另一方。
+    /// </summary>
+    internal bool NoteHostExit(string clientId, int proxyPid)
+    {
+        ClientContext? client = _session.Clients.All.FirstOrDefault(item =>
+            string.Equals(item.Id, clientId, StringComparison.Ordinal) &&
+            (proxyPid <= 0 || item.ProxyPid == proxyPid));
+
+        if (client is null)
+        {
+            _log.Warn($"忽略 host-exit：client_id={clientId} proxy_pid={proxyPid} 未注册");
+            return false;
+        }
+
+        if (ActiveClients > 1)
+        {
+            ClearHostExit();
+            return false;
+        }
+
+        MarkHostExit();
+        _log.Info($"收到 host-exit：client_id={clientId}，最后一个客户端断开后快速清理");
+        return true;
+    }
+
     internal void WarmUp(InstanceRegistry.Entry entry, string reason, string prefix)
     {
         if (Environment.GetEnvironmentVariable("VSP_NO_WARMUP") == "1")
@@ -527,5 +568,14 @@ internal sealed class ServerHost : IDisposable
         }
 
         return 300_000;
+    }
+
+    private static int ResolveHostExitGraceMs()
+    {
+        string? raw = Environment.GetEnvironmentVariable("VSP_HOST_EXIT_GRACE_MS");
+
+        return int.TryParse(raw, out int value) && value is >= 0 and <= 60_000
+            ? value
+            : 5_000;
     }
 }

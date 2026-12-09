@@ -24,4 +24,9 @@ tools/TestTool/.tmp/
 Thumbs.db
 tools/audit/results/
 
+# baseline 本机抓取产物（只入库 server.json）
+tools/audit/baseline/*/cli.json
+tools/audit/baseline/*/errors.json
+tools/audit/baseline/*/manifest.json
+
 tools/audit/vdd-backup/

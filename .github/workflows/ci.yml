@@ -29,6 +29,9 @@ jobs:
       - name: Docs links
         run: node scripts/check-docs-links.mjs
 
+      - name: Version consistency
+        run: node scripts/check-version.mjs
+
       - name: Doc facts
         shell: pwsh
         run: ./scripts/check-doc-facts.ps1
@@ -113,7 +116,7 @@ jobs:
       - name: Hotplug
         run: python tools/audit/bench_hotplug.py --exe artifacts/server/VScreenPilot.exe --out tools/audit/results/nightly
 
-      - name: PPT / Office fixes (requires PowerPoint + VDD)
+      - name: PPT / Office fixes (requires PowerPoint + VDD + artifacts/ppt/VScreenPilot-PPT-测评.pptx)
         shell: pwsh
         env:
           VSP_PROFILE: pptci

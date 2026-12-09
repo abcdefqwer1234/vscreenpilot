@@ -8,7 +8,7 @@ namespace VScreenPilot.Tools;
 
 /// <summary>
 /// 一个 MCP 工具的完整描述：对外元数据、输出 schema、调度策略与处理器。
-/// 新增工具只需要注册一个描述符，不再改执行器的分支清单。
+/// 新增工具只需注册一个描述符，执行器不需要分支清单。
 /// </summary>
 internal sealed record ToolDescriptor(
     string Name,

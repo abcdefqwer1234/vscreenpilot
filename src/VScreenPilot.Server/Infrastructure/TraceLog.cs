@@ -15,7 +15,7 @@ internal sealed record TraceResult(
 
 /// <summary>
 /// 每会话一份 JSONL 追踪文件。记录每次工具调用的耗时、错误码、返回字节与通道，
-/// 让失败可以被复盘（报告里不再只有“E_INTERNAL”）。
+/// 让失败可以被复盘，而不是只留下“E_INTERNAL”。
 /// </summary>
 internal sealed class TraceLog : IDisposable
 {

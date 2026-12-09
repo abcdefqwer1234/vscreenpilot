@@ -14,9 +14,8 @@ public sealed class ToolSchemaSnapshotTests
 {
     private const string BaselineToolCount = "41";
 
-    // 0.5.0：新增 read_element/copy_text/read_property_grid/ensure_display 等；0.4.0 目录保留 30 工具历史基线。
-    // 0.4.0：新增 select_tab/close_tab/lease_input/run_actions/read_table，并扩展 find_element/click/click_ref/click_text。
-    private const string BaselineDirectory = "0.5.0";
+    // 基线目录按版本保存；默认只比较当前版本，旧目录用于回归对比。
+    private const string BaselineDirectory = "0.6.0";
 
     private static Dictionary<string, ToolDescriptor> Catalog()
     {

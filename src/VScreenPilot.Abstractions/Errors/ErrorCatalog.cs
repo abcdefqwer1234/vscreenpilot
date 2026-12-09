@@ -76,6 +76,8 @@ internal static class ErrorCatalog
                 "目标以更高完整性级别运行；以相同权限运行，或改用 UIA 语义操作", "被 UIPI 拦截"),
             ["E_ELEVATION_REQUIRED"] = new("E_ELEVATION_REQUIRED", false, "security",
                 "目标进程完整性级别高于服务端；以相同权限运行服务端，本工具不会自动提权", "目标需要更高权限"),
+            ["E_SECURITY_BLOCKED"] = new("E_SECURITY_BLOCKED", false, "security",
+                "密码控件禁止读取/复制；只确认存在，不读取内容", "安全限制"),
             ["E_INPUT"] = new("E_INPUT", true, "input",
                 "输入未完整注入；检查前台窗口、输入法和目标是否禁用输入", "输入失败"),
             ["E_INPUT_UNSUPPORTED"] = new("E_INPUT_UNSUPPORTED", false, "input",

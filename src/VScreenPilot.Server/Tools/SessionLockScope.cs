@@ -6,7 +6,7 @@ namespace VScreenPilot.Tools;
 /// <summary>
 /// 会话读/写锁的获取策略：<b>写锁优先</b>。
 /// <c>release_environment</c> 同时声明 <c>sessionRead</c> 与 <c>sessionWrite</c>，
-/// 旧实现先判读锁，导致独占分支永远执行不到、release 可以和 snapshot/capture 并发。
+/// 必须先取写锁再判读锁：顺序反了会让独占分支永远执行不到，并允许 release 与 snapshot/capture 并发。
 /// 读锁也带超时：release 持写锁期间不能让所有读工具无限阻塞在 <c>EnterReadLock</c> 上。
 /// </summary>
 internal static class SessionLockScope

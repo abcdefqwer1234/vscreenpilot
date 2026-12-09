@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.6.0 — 2026-12-09（生命周期收敛与宿主退出快速清理）
+
+### Changed
+
+- 新建专用调试实例默认 `ownership=ephemeral`、`close_policy=on_vsp_exit`：显式 release、客户端断开、daemon 退出都会安全关闭；`attached/managed/detached/attach_only` 仍只归位，不关闭。
+- Job Object 只绑定 `ephemeral + session` 且 `close_policy` 允许关闭的新启动进程；接管/复用用户窗口不加入。
+- `close_on_release` 保留兼容：`true → on_release`，`false → never`；显式 `close_policy` 优先。
+- 普通客户端断开仍按 `VSP_DAEMON_IDLE_MS`（默认 300s）保留虚拟屏；MCP 宿主退出通过 proxy `host-exit` 上报，按 `VSP_HOST_EXIT_GRACE_MS`（默认 5s）快速清理。
+- `scripts/verify-package.ps1` 默认路径改为按 csproj 版本推导；`VScreenPilot.iss` 不再内置版本化 `SourceDir` 默认值，必须由 `scripts/build-installer.ps1` 传入。
+
+### Added
+
+- `close_policy=on_vsp_exit`：release/断开/daemon 退出都关闭。
+- `VSP_HOST_EXIT_GRACE_MS`（默认 5000，0–60000）。
+- 内部 control op `host-exit`，由 proxy 在 stdin EOF 时调用。
+- 错误码 `E_SECURITY_BLOCKED`（密码控件禁止读取/复制）。
+
+### Removed
+
+- 停止 winget 发布渠道：删除 `packaging/winget/` 清单、`scripts/update-winget.ps1` 与 release workflow 的 winget 回填/提交步骤；`check-version.mjs` 不再校验 winget。此后只发布 GitHub Releases。
+- 关闭 winget-pkgs 未合并的 VScreenPilot 0.4.0 PR，并删除个人 fork；winget 上不存在已发布的 VScreenPilot 包。
+
+### Docs
+
+- 技术文档、README、README.en、需求文件、errors、docs/README、发布手册同步 0.6.0 生命周期与 physical 模式；工具参数与错误码分别以技术文档 §6、errors 为准。
+- 5 份 2026-12 实测/复核/修复方案/验证记录提炼为 `docs/故障模式与对策.md` 后删除；历史原文可查 git。
+- 文档收敛：除 CHANGELOG 外只描述当前状态与原因；技术文档 §17 收缩为关键取舍、兼容保留项与故障模式指针，§4.11 改为共享约束，§6 恢复“一节一工具”编号；需求文件重构为产品需求与行为契约（目标、不变量、能力模型与验收），逐工具参数统一指向技术文档 §6；errors 摘要表补齐 6 个缺失错误码。
+- 发布手册补全发版前置、端到端流程总览、契约基线入库、工具变更同步清单、tag 前置检查、失败恢复与版本引用手同步；`ci.yml` 增加版本一致性检查。
+- 基线目录下的 `cli.json`、`errors.json`、`manifest.json` 加入 `.gitignore`，只入库 `server.json`。
+- README.en 列表断裂、README 的 npm `EBADPLATFORM` FAQ、`keep_foreground` 提前释放说明、`save_path` roots 说明修正。
+
 ## 0.5.0 — 2026-12-06（CCW 安装实测 + 感知/窗口/批处理）
 
 ### CCW 安装实测修复
@@ -109,8 +140,8 @@
 #### Docs
 
 - 文档收敛：`技术文档.md` 成为唯一 as-built 事实源；补齐 9 个新工具契约、`for_each`/`item_as`/`collect`、`label_value`、所有权状态机、统一值读取链与 RootSelector。
-- 已完成的改造方案、进一步修复方案、`docs/架构说明.md`、`docs/架构规则.md`、`docs/2026-11-剩余任务与Issue复核.md` 与 `docs/audit/` 历史报告已提炼进 `技术文档.md` §14.4、§15.2、§15.7、§17.5、§17.6 后删除。
-- `docs/README.md` 重写为当前索引，并在“已退役文档”表记录删除去向；README、CONTRIBUTING、需求文件、发布手册中的工具数与链接同步为 41。
+- 已完成的改造方案、进一步修复方案、`docs/架构说明.md`、`docs/架构规则.md`、`docs/2026-11-剩余任务与Issue复核.md` 与 `docs/audit/` 历史报告已提炼进 `技术文档.md` §14.4、§15.3、§15.8、§17 后删除。
+- `docs/README.md` 重写为当前索引；README、CONTRIBUTING、需求文件、发布手册中的工具数与链接同步为 41。
 - 已删除文档的原文可在 git 历史中查看；本文件历史段中的 `docs/audit/*` 路径只表示当时的归档位置，不再指向现存文件。
 
 #### Known limitations
@@ -195,7 +226,7 @@
 
 ### Docs
 
-- 技术文档重构：补 0.4.0 工具契约、屏幕/输入租约矩阵、错误码 63、验收矩阵与已知限制；T1–T3 重构史归档到 `docs/audit/2026-11-重构史.md`。
+- 技术文档重构：补 0.4.0 工具契约、屏幕/输入租约矩阵、错误码 63、验收矩阵与已知限制；T1–T3 重构史曾归档到 `docs/audit/2026-11-重构史.md`（后并入技术文档 §17，原文见 git 历史）。
 - 新增 `scripts/check-doc-facts.ps1`，CI 校验工具数、错误码、环境变量与文档一致。
 
 ### Tests
@@ -231,7 +262,7 @@
 - 本轮只做编译、单测、契约测试（365 + 14 通过）；未做 CCW 实机手工验收。
 - `FrameStore` 的严格字节隔离保证两个客户端；第三个及以上客户端同时刷帧时仍受全局 8 帧 / 32MB 限制（每个客户端最新帧优先保留）。
 - `select_text` 不触发候选项，因此不检查破坏性目标；选中后执行需显式 `invoke_element`/`click_ref`。
-- 残留边界见 `技术文档.md` §17.4 与 `docs/2026-11-剩余任务与Issue复核.md`。
+- 残留边界见 `技术文档.md` §17；`docs/2026-11-剩余任务与Issue复核.md` 已删除，原文见 git 历史。
 
 ## 0.3.0 — 2026-11-23（多客户端安全与生命周期收尾）
 

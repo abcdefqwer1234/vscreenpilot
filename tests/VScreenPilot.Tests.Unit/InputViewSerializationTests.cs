@@ -4,7 +4,7 @@ using Xunit;
 
 namespace VScreenPilot.Tests;
 
-/// <summary>输入类视图的 JSON 形状与旧实现逐字段一致（含可选字段与 null 语义）。</summary>
+/// <summary>输入类视图的 JSON 形状与已冻结输出逐字段一致（含可选字段与 null 语义）。</summary>
 public sealed class InputViewSerializationTests
 {
     [Fact]

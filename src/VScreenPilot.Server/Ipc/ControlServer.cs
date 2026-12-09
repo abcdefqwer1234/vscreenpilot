@@ -33,6 +33,7 @@ internal sealed class ControlServer : IDisposable
     internal readonly InstanceRegistry _registry;
     internal readonly string _pipeName;
     internal readonly Action _shutdown;
+    internal readonly Func<string, int, bool>? _onHostExit;
     internal readonly CancellationTokenSource _cts = new();
     internal readonly ControlCommands Commands;
     internal Task[]? _loops;
@@ -50,7 +51,8 @@ internal sealed class ControlServer : IDisposable
         LogRing log,
         InstanceRegistry registry,
         string profile,
-        Action shutdown)
+        Action shutdown,
+        Func<string, int, bool>? onHostExit = null)
     {
         Commands = new ControlCommands(this);
         _facade = facade;
@@ -59,6 +61,7 @@ internal sealed class ControlServer : IDisposable
         _registry = registry;
         _pipeName = PipeNames.Ctl(profile);
         _shutdown = shutdown;
+        _onHostExit = onHostExit;
     }
 
     public string PipeName => _pipeName;
@@ -197,10 +200,11 @@ internal sealed class ControlServer : IDisposable
                 "snapshot" => Commands.Snapshot(request),
                 "screen" => Commands.Capture(),
                 "status" => Commands.Status(),
+                "host-exit" => Commands.HostExit(request),
                 "stop" => Commands.Stop(request["force"]?.GetValue<bool>() ?? false, out shutdownRequested),
                 _ => throw new ToolException(
                     "E_INVALID_ARG",
-                    $"未知控制操作: {op}（可选 env/snapshot/screen/status/stop）"),
+                    $"未知控制操作: {op}（可选 env/snapshot/screen/status/host-exit/stop）"),
             };
 
             await WriteAsync(writer, new JsonObject

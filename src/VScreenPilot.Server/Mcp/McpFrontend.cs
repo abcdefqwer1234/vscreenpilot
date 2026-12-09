@@ -74,6 +74,7 @@ internal sealed class McpFrontend : IAsyncDisposable
         }
         finally
         {
+            _supervisor.NotifyHostExit();
             _log.Info("MCP 前端退出");
         }
     }

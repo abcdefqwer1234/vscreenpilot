@@ -1,11 +1,17 @@
 param(
     [Parameter(Mandatory = $false)]
-    [string]$Path = "artifacts/release/v0.5.0/server"
+    [string]$Path
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
+
+if (-not $Path) {
+    [xml]$project = Get-Content "src\VScreenPilot.Server\VScreenPilot.Server.csproj"
+    $version = @($project.Project.PropertyGroup.Version)[0]
+    $Path = "artifacts/release/v$version/server"
+}
 
 if (-not (Test-Path -LiteralPath $Path)) {
     throw "package path not found: $Path"

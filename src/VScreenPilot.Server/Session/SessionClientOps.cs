@@ -110,7 +110,7 @@ internal sealed class SessionClientOps
 
     /// <summary>
     /// 连接结束时的按客户端清理：refs/帧/artifact 立即清；apps 在拿到屏幕租约（无其他客户端操作）时
-    /// 按 abort 保留窗口（0.2.x 起不再丢未保存内容），留到 daemon 退出时全量 force 清理。
+    /// 按 abort 保留窗口，避免丢失未保存内容；留到 daemon 退出时全量 force 清理。
     /// 其他客户端正在操作时同样留给 daemon 退出时处理。
     /// </summary>
     internal bool ReleaseClient(ClientContext? client, bool includeApps)

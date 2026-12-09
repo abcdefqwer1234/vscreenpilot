@@ -78,7 +78,7 @@ internal sealed class DisplayStateStore
 
 /// <summary>
 /// 虚拟屏控制：VDD 打开/心跳、ADD/REMOVE、孤儿屏接管、几何自愈、位置回退。
-/// 所有 public 入口都假定调用方已持有会话锁（与旧实现一致）。
+/// 所有 public 入口都假定调用方已持有会话锁。
 /// </summary>
 internal sealed class VirtualDisplayController : IWorkAreaProvider
 {

@@ -14,14 +14,14 @@ foreach ($def in $defs) {
     if (-not $text.Contains($def.name)) { $fail.Add("tech doc missing tool: $($def.name)") }
 }
 
-foreach ($stale in @('22 个工具', '25 个工具')) {
+foreach ($stale in @('22 个工具', '25 个工具', '40 个工具')) {
     if ($text.Contains($stale)) { $fail.Add("tech doc still contains: $stale") }
 }
 
 $catalogPath = Join-Path $root 'src\VScreenPilot.Abstractions\Errors\ErrorCatalog.cs'
 $catalog = [System.IO.File]::ReadAllText($catalogPath, [System.Text.Encoding]::UTF8)
 $codes = [regex]::Matches($catalog, '"E_[A-Z_]+"') | ForEach-Object { $_.Value.Trim('"') } | Sort-Object -Unique
-$countMatch = [regex]::Match($text, '共 (\d+) 个工具错误码')
+$countMatch = [regex]::Match($text, '共 (\d+) 个错误码')
 if (-not $countMatch.Success) {
     $fail.Add('tech doc missing error-code count sentence')
 } elseif ([int]$countMatch.Groups[1].Value -ne $codes.Count) {
@@ -31,6 +31,15 @@ foreach ($code in $codes) {
     if (-not $text.Contains($code)) { $fail.Add("tech doc missing error code: $code") }
 }
 
+$errorsDocPath = Join-Path $root 'docs\errors.md'
+$errorsDoc = [System.IO.File]::ReadAllText($errorsDocPath, [System.Text.Encoding]::UTF8)
+foreach ($code in $codes) {
+    $anchor = '<a id="' + $code.ToLowerInvariant() + '"></a>'
+    if (-not $errorsDoc.Contains($anchor)) {
+        $fail.Add("docs/errors.md missing anchor: $code")
+    }
+}
+
 $srcFiles = Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -Filter '*.cs' -File
 $srcText = ($srcFiles | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8) }) -join "`n"
 $envs = [regex]::Matches($srcText, '"VSP_[A-Z0-9_]+"') | ForEach-Object { $_.Value.Trim('"') } | Sort-Object -Unique
@@ -38,7 +47,7 @@ foreach ($env in $envs) {
     if (-not $text.Contains($env)) { $fail.Add("tech doc missing env var: $env") }
 }
 
-foreach ($required in @('单客户端 6 帧', '76 个工具错误码')) {
+foreach ($required in @('单客户端 6 帧', '77 个错误码')) {
     if (-not $text.Contains($required)) { $fail.Add("tech doc missing: $required") }
 }
 

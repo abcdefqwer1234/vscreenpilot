@@ -43,7 +43,7 @@ public sealed class DisplayTopologyTests
         Assert.False(DisplayTopology.IsLive(Parsec(@"\\.\DISPLAY5")));
         Assert.False(DisplayTopology.IsLive(Parsec(@"\\.\DISPLAY20")));
 
-        // 驱动预枚举的 detached 适配器即使带默认模式，也算可用（0.1.0 的判定）。
+        // 驱动预枚举的 detached 适配器即使带默认模式，也算可用；不能要求它本次新出现。
         Assert.True(DisplayTopology.IsLive(Parsec(@"\\.\DISPLAY6", width: 1024, height: 768)));
         Assert.True(DisplayTopology.IsLive(Parsec(@"\\.\DISPLAY7", attached: true, width: 1280, height: 720)));
     }

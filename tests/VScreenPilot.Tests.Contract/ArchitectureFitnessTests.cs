@@ -5,7 +5,7 @@ namespace VScreenPilot.Tests.Contract;
 
 /// <summary>
 /// 架构边界闸门：命名空间单归属、IVT 白名单、无类型 catch、Automation 不暴露 public 类型。
-/// 行数、方法长度、测试数量、组件映射等风格指标不再作为 CI 闸门；
+/// 行数、方法长度、测试数量、组件映射等风格指标不作为 CI 闸门；
 /// 需要查看时使用 <c>tools/audit/arch_metrics.py --inventory</c>。
 /// </summary>
 public sealed class ArchitectureFitnessTests

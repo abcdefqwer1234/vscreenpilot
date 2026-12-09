@@ -25,14 +25,14 @@ internal static class StdioProxy
             pipe.Connect(300);
             connected = true;
 
-            int? handshake = SendHandshake(pipe, allowScript, log);
+            HandshakeResult result = SendHandshake(pipe, allowScript, log);
 
-            if (handshake is not null)
+            if (result.ExitCode is not null)
             {
-                return handshake;
+                return result.ExitCode;
             }
 
-            return Relay(pipe);
+            return Relay(pipe, profile, result.ClientId, log);
         }
         catch (TimeoutException)
         {
@@ -54,7 +54,7 @@ internal static class StdioProxy
         }
     }
 
-    private static int? Relay(NamedPipeClientStream pipe)
+    private static int? Relay(NamedPipeClientStream pipe, string profile, string? clientId, LogRing log)
     {
         Stream stdin = Console.OpenStandardInput();
         Stream stdout = Console.OpenStandardOutput();
@@ -62,6 +62,12 @@ internal static class StdioProxy
         Task up = stdin.CopyToAsync(pipe);
         Task down = pipe.CopyToAsync(stdout);
         Task completed = Task.WhenAny(up, down).GetAwaiter().GetResult();
+
+        if (completed == up)
+        {
+            // MCP 宿主关闭 stdio：区分“宿主退出”和普通断连，交给 daemon 做 5s 快速清理。
+            SendHostExit(profile, clientId, log);
+        }
 
         if (completed == up && up.IsFaulted)
         {
@@ -133,7 +139,40 @@ internal static class StdioProxy
         return 3;
     }
 
-    private static int? SendHandshake(NamedPipeClientStream pipe, bool allowScript, LogRing log)
+    private sealed record HandshakeResult(int? ExitCode, string? ClientId);
+
+    private static void SendHostExit(string profile, string? clientId, LogRing log)
+    {
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            return;
+        }
+
+        try
+        {
+            JsonObject? response = ControlClient.TryInvoke(profile, new JsonObject
+            {
+                ["vsp"] = 1,
+                ["op"] = "host-exit",
+                ["client_id"] = clientId,
+                ["proxy_pid"] = Environment.ProcessId,
+            }, timeoutMs: 1000, connectTimeoutMs: 300, retries: 1);
+
+            bool accepted = response?["result"]?["accepted"]?.GetValue<bool>() == true;
+
+            if (!accepted)
+            {
+                log.Warn($"host-exit 未接受: client_id={clientId}");
+            }
+        }
+        catch (Exception exception)
+        {
+            log.Warn($"host-exit 上报失败: {exception.Message}");
+        }
+    }
+
+    private static HandshakeResult SendHandshake(
+        NamedPipeClientStream pipe, bool allowScript, LogRing log)
     {
         string cwd = Environment.GetEnvironmentVariable("VSP_CLIENT_CWD") is { Length: > 0 } configured
             ? configured
@@ -187,7 +226,7 @@ internal static class StdioProxy
         {
             Console.Error.WriteLine(
                 $"VScreenPilot: 无法加入已有实例: {responseLine ?? "no handshake response"}");
-            return 3;
+            return new HandshakeResult(3, null);
         }
 
         string daemonVersion = response["daemon_version"]?.GetValue<string>() ?? string.Empty;
@@ -197,12 +236,13 @@ internal static class StdioProxy
             Console.Error.WriteLine(
                 $"VScreenPilot: E_VERSION_MISMATCH daemon={daemonVersion} client={BuildInfo.Version}；" +
                 "请关闭旧实例后重试");
-            return 3;
+            return new HandshakeResult(3, null);
         }
 
-        log.Info($"已连接到共享实例: client_id={response["client_id"]}");
+        string? clientId = response["client_id"]?.GetValue<string>();
+        log.Info($"已连接到共享实例: client_id={clientId}");
 
-        return null;
+        return new HandshakeResult(null, clientId);
     }
 
 }

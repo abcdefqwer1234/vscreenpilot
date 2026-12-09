@@ -90,7 +90,7 @@ internal static class InstanceGuard
 
         string hint = entry is { Stopping: true }
             ? "owner 正在停止；等待其 pid 退出，或使用 --cli stop --force"
-            : "关闭占用实例的 MCP 客户端；旧版本可能需要关闭其父进程或用任务管理器结束 owner.pid";
+            : "关闭占用实例的 MCP 客户端；没有控制管道的实例需要关闭其父进程或用任务管理器结束 owner.pid";
 
         var payload = new JsonObject
         {
@@ -118,11 +118,11 @@ internal static class InstanceGuard
             }
             else
             {
-                Console.Error.WriteLine("  owner: unknown（可能是旧版本、其他用户或 registry 尚未写入）");
+                Console.Error.WriteLine("  owner: unknown（可能是遗留实例、其他用户或 registry 尚未写入）");
             }
 
             Console.Error.WriteLine("  解法:");
-            Console.Error.WriteLine("    1) 关闭占用实例的 MCP 客户端（旧版本需要关闭其父进程）");
+            Console.Error.WriteLine("    1) 关闭占用实例的 MCP 客户端（没有控制管道的实例需要关闭其父进程）");
             Console.Error.WriteLine("    2) 任务管理器结束 owner.pid（需相同权限）");
             Console.Error.WriteLine("    3) 若 owner.stopping=true，等待其退出或执行 --cli stop --force");
             Console.Error.WriteLine(payload.ToJsonString());

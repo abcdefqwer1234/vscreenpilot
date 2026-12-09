@@ -32,11 +32,12 @@ internal sealed class AppLaunchFlowOps
             TrackApp(s);
         }
 
-        // 现代应用（Edge/Notepad）由 stub 转交给真实进程，早期分配的作业对象不覆盖它。
+        // 现代应用（Edge/Notepad）由 stub 转交给真实进程；启动 stub 分配的作业对象不覆盖转交后的进程。
         // detached 明确不加入 Job：daemon 崩溃/退出时应用继续运行。
-        // 只有“release 时关闭”的独占实例才加入 kill-on-close Job；
-        // managed（close_on_release=false）必须能在 daemon 退出后继续运行。
-        if (s.Started && s.Dedicated && s.CloseOnRelease && !s.Detached && !s.AttachOnly)
+        // 只有可丢弃（ephemeral/session）且 close_policy 允许关闭的新启动实例才加入 Job；
+        // attached/managed/detached 不加入，避免 daemon 退出时误杀用户窗口或未保存数据。
+        if (s.Started && s.Dedicated && !s.Detached && !s.AttachOnly &&
+            s.ClosePolicy is "on_vsp_exit" or "on_disconnect" or "on_daemon_exit")
         {
             _core.WindowOps.AssignWindowProcessToJob(s.Window!.Pid);
         }
@@ -155,8 +156,8 @@ internal sealed class AppLaunchFlowOps
             Title = s.Window!.Title,
             StartedProcess = s.Started,
             Owned = EffectiveOwned(s.Started, s.Ownership),
-            CloseWindowOnRelease = s.CloseOnRelease,
-            ClosePolicy = s.CloseOnRelease ? "on_release" : s.ClosePolicy,
+            CloseWindowOnRelease = s.ClosePolicy is "on_release" or "on_vsp_exit",
+            ClosePolicy = s.ClosePolicy,
             DedicatedProcess = s.Dedicated,
             TempProfile = s.TempProfile,
             Detached = s.Detached,
@@ -182,7 +183,7 @@ internal sealed class AppLaunchFlowOps
     private static void UpdateTrackedApp(LaunchState s)
     {
         s.Tracked!.OwnerLastSeen = Environment.TickCount64;
-        s.Tracked.ClosePolicy = s.CloseOnRelease ? "on_release" : s.ClosePolicy;
+        s.Tracked.ClosePolicy = s.ClosePolicy;
         bool isDialog = WindowClassification.IsDialogWindow(s.Window!.Hwnd, s.Tracked.Hwnd);
         bool hwndChanged = s.Tracked.Hwnd != s.Window.Hwnd;
 

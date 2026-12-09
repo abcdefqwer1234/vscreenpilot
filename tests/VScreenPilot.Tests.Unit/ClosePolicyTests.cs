@@ -18,6 +18,9 @@ public sealed class ClosePolicyTests
     [InlineData("on_daemon_exit", "release", false)]
     [InlineData("on_daemon_exit", "disconnect", false)]
     [InlineData("on_daemon_exit", "daemon_exit", true)]
+    [InlineData("on_vsp_exit", "release", true)]
+    [InlineData("on_vsp_exit", "disconnect", true)]
+    [InlineData("on_vsp_exit", "daemon_exit", true)]
     [InlineData("unknown", "release", false)]
     public void ShouldCloseByPolicyMatchesTrigger(
         string policy, string triggerName, bool expected)

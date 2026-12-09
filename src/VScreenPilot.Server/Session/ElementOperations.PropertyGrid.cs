@@ -36,7 +36,7 @@ internal sealed partial class ElementOperations
         {
             throw new ToolException(
                 "E_INVALID_ARG",
-                "read_property_grid 不再支持 mode=win32；请改用 mode=uia/msaa/clipboard",
+                "read_property_grid 不支持 mode=win32；请改用 mode=uia/msaa/clipboard",
                 new System.Text.Json.Nodes.JsonObject { ["mode"] = mode });
         }
 
@@ -73,7 +73,7 @@ internal sealed partial class ElementOperations
             var warnings = new List<string>();
 
             // 先按语义值确定行和分页，只对“当前页”做逐行选中。
-            // 旧实现会先把所有行都点一遍再 Skip(row_start)，row_start>120 时永远读不到值。
+            // 如果先把所有行都点一遍再 Skip(row_start)，row_start>120 时永远读不到值。
             List<RowSeed> seeds = BuildRowSeeds(cells, query, hwnd, out int totalRows);
             int start = Math.Max(0, query.RowStart);
             int take = Math.Clamp(query.MaxRows, 1, 500);
@@ -222,7 +222,7 @@ internal sealed partial class ElementOperations
             }
             else if (allowClipboard && paged && rows.Any(row => !row.Readable))
             {
-                // 自动滚动后早期行的 ref 可能已失效，剪贴板回填会点到错误位置。
+                // 自动滚动后先前行的 ref 可能已失效，剪贴板回填会点到错误位置。
                 warnings.Add("clipboard_fill_skipped_after_autoscroll");
             }
 
@@ -967,7 +967,7 @@ internal sealed partial class ElementOperations
 
         Thread.Sleep(150);
 
-        // 3) 逐视口 reveal；按行名合值，不再依赖跨视口 runtime id。
+        // 3) 逐视口 reveal；按行名合值，不依赖跨视口 runtime id。
         var requestedNames = requested
             .Select(row => row.Row.Name.Trim())
             .Where(name => name.Length > 0)
