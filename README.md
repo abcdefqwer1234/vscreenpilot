@@ -9,7 +9,7 @@
 - 自动管理：挂载虚拟屏、启动/接管应用、归位、清理、记日志；运行期不需要管理员权限。
 - 语义后端：UIA 为主，MSAA 兜底（Office 旧对话框），OCR 兜底（画布型应用）；支持 UWP `ApplicationFrameWindow`。
 
-> 当前版本 0.6.0，**0.x 技术预览**：工具名与参数按契约冻结，0.x 阶段仍可能做不兼容调整。as-built 以 [技术文档.md](技术文档.md) 为唯一事实源；行为与验收契约见 [需求文件.md](需求文件.md)，文档总索引见 [docs/README.md](docs/README.md)。
+> 当前版本 0.6.1，**0.x 技术预览**：工具名与参数按契约冻结，0.x 阶段仍可能做不兼容调整。as-built 以 [技术文档.md](技术文档.md) 为唯一事实源；行为与验收契约见 [需求文件.md](需求文件.md)，文档总索引见 [docs/README.md](docs/README.md)。
 
 ---
 
@@ -82,7 +82,7 @@ winget install --id Parsec.ParsecVDD -e --accept-package-agreements --accept-sou
 
 ### 方式 A：安装版（推荐）
 
-从 Releases 下载 `VScreenPilot-Setup-0.6.0.exe` 并双击安装：
+从 Releases 下载 `VScreenPilot-Setup-0.6.1.exe` 并双击安装：
 
 - 安装到 `%LOCALAPPDATA%\Programs\VScreenPilot`，**per-user，不需要管理员**；
 - 可选加入当前用户 `PATH`（默认勾选），之后可直接运行 `vscreenpilot --doctor`；
@@ -93,14 +93,14 @@ winget install --id Parsec.ParsecVDD -e --accept-package-agreements --accept-sou
 
 ### 方式 B：绿色版
 
-下载 `VScreenPilot-win-x64-v0.6.0.zip`，解压到固定目录（如 `C:\Tools\VScreenPilot`），直接运行 `VScreenPilot.exe`。
+下载 `VScreenPilot-win-x64-v0.6.1.zip`，解压到固定目录（如 `C:\Tools\VScreenPilot`），直接运行 `VScreenPilot.exe`。
 
-zip 内含 exe、`LICENSE`、`THIRD-PARTY-NOTICES.md`、`README.md`；`.pdb` 在单独的 `VScreenPilot-symbols-v0.6.0.zip`，普通用户不需要。
+zip 内含 exe、`LICENSE`、`THIRD-PARTY-NOTICES.md`、`README.md`；`.pdb` 在单独的 `VScreenPilot-symbols-v0.6.1.zip`，普通用户不需要。
 
 ### 从源码构建
 
 ```powershell
-.\scripts\release.ps1 -Version 0.6.0
+.\scripts\release.ps1 -Version 0.6.1
 ```
 
 一次生成绿色 zip、安装包和 symbols zip。

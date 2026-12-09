@@ -151,7 +151,8 @@ internal sealed class ElementKeyboardValueOps
             after?.Length,
             verified
                 ? null
-                : "键盘写入未能通过 TextPattern/ValuePattern 回读确认；请用 get_element_text 或截图复核");
+                : "键盘写入未能通过 TextPattern/ValuePattern 回读确认" +
+                  $"（display_state={write.DisplayState ?? "unknown"}）；请用 get_element_text 或截图复核");
     }
 
     internal (TrackedApp App, string EffectiveMode, bool Replace) ResolveKeyboardTarget(

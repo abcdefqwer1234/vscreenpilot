@@ -27,7 +27,8 @@ internal sealed record TextWriteResult(
     bool Verified,
     int? ObservedLength,
     double InjectMs,
-    double DurationMs);
+    double DurationMs,
+    string? DisplayState = null);
 
 /// <summary>输入路由所需的最小宿主接口。</summary>
 internal delegate UiaElementHandle ResolveHandleHandler(
@@ -54,7 +55,9 @@ internal sealed record InputDisplayContext(
     Action<DisplayInfo, IntPtr, string> RequireWindowOnDisplay,
     Action<DisplayInfo, int, int, string> RequirePointInDisplay,
     Func<DisplayInfo, int, int, int, int, ObserveSignature> CaptureSignature,
-    Func<bool> IsInputDesktopAvailable);
+    Func<bool> IsInputDesktopAvailable,
+    Func<bool> IsDisplayReady,
+    Func<string> DisplayState);
 
 internal sealed record InputElementContext(
     Func<string, ElementRefEntry> RequireElement,

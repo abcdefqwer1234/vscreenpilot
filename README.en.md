@@ -12,7 +12,7 @@ type, locate elements and verify results — without stealing your cursor or cov
 - Multi-client shared instance: each MCP client process runs a `McpFrontend`; on the first tool call it connects to or spawns the shared daemon. Later processes join the same daemon as frontend clients (the `--legacy-mcp` path still uses a thin proxy).
 - CLI companion: `VScreenPilot.exe --cli env|snapshot|screen|status|stop`.
 
-> Current version 0.6.0. This is a **0.x technical preview**: tool names and parameters are
+> Current version 0.6.1. This is a **0.x technical preview**: tool names and parameters are
 > frozen by contract, but 0.x may still contain breaking changes. For as-built details see
 > [技术文档.md](技术文档.md); the documentation index is [docs/README.md](docs/README.md).
 
@@ -26,19 +26,19 @@ type, locate elements and verify results — without stealing your cursor or cov
 
 ## Install
 
-**Installer (recommended).** Download `VScreenPilot-Setup-0.6.0.exe` from Releases and run it.
+**Installer (recommended).** Download `VScreenPilot-Setup-0.6.1.exe` from Releases and run it.
 It installs per-user to `%LOCALAPPDATA%\Programs\VScreenPilot` (no administrator prompt) and can add
 that folder to the current user `PATH`. Silent install:
-`VScreenPilot-Setup-0.6.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`.
+`VScreenPilot-Setup-0.6.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`.
 The installer is not code-signed yet; verify the SHA256 from the release before running.
 
-**Portable.** Download `VScreenPilot-win-x64-v0.6.0.zip`, extract it to a stable folder and run
-`VScreenPilot.exe`. Symbols ship separately as `VScreenPilot-symbols-v0.6.0.zip`.
+**Portable.** Download `VScreenPilot-win-x64-v0.6.1.zip`, extract it to a stable folder and run
+`VScreenPilot.exe`. Symbols ship separately as `VScreenPilot-symbols-v0.6.1.zip`.
 
 From source:
 
 ```powershell
-.\scripts\release.ps1 -Version 0.6.0   # portable zip + installer + symbols
+.\scripts\release.ps1 -Version 0.6.1   # portable zip + installer + symbols
 ```
 
 ## MCP client configuration

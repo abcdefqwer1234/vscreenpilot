@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.1 — 2026-12-09（写入中显示失效保护）
+
+### Fixed
+
+- 键盘写入过程中虚拟屏失效时立即停止后续按键，返回 `E_VDD_RECOVERY_REQUIRED`，避免 `set_element_value` / `type_text` 留下半截输入；错误 details 附带 `display_state`、`typed`、`chunks`。
+- `type_text` 的未验证分块路径与已验证路径共用同一显示健康检查。
+
+### Changed
+
+- 键盘写入回读失败时，warning 附带 `display_state`，便于区分输入层问题与 VDD 故障。
+
+### Docs
+
+- `docs/errors.md` 补充写入中显示失效场景；`技术文档.md` 键盘输入流程补充 `E_VDD_RECOVERY_REQUIRED`。
+
 ## 0.6.0 — 2026-12-09（生命周期收敛与宿主退出快速清理）
 
 ### Changed

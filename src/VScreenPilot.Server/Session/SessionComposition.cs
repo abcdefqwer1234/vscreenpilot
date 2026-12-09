@@ -177,7 +177,9 @@ internal static class SessionComposition
                 () => host._cursorGuard?.Pause(), () => host._cursorGuard?.Resume()),
             new InputDisplayContext(host.EnsureEnvironmentFast, host.EnsureEnvironment,
                 host.InputOps.RequireWindowOnDisplay, host.InputOps.RequirePointInDisplay, host.ObserveOps.CaptureSignature,
-                () => EnvironmentProbe.IsInputDesktopAvailable()),
+                () => EnvironmentProbe.IsInputDesktopAvailable(),
+                () => host._display.DisplayReady,
+                () => host._display.DisplayState),
             new InputElementContext(host._resolver.Require, host._resolver.Resolve, host.LifecycleOps.FindTrackedAppAtWindowCore,
                 host.InputOps.RequirePointInTrackedApp, host.LastLiveTrackedApp, host.FindLiveTrackedApp),
             new InputUiaContext(host.Uia, host.ResetUia, host.ObserveOps.BuildObserved));

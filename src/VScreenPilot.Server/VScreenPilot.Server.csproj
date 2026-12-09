@@ -29,7 +29,7 @@
     <!-- 分发只通过 GitHub Releases（安装版/绿色版）。
          本项目不发布 winget、NuGet 包或 dotnet tool，IsPackable 显式关闭。 -->
     <IsPackable>false</IsPackable>
-    <Version>0.6.0</Version>
+    <Version>0.6.1</Version>
     <Authors>VScreenPilot</Authors>
     <Description>Virtual-display MCP server for Windows desktop automation.</Description>
   </PropertyGroup>

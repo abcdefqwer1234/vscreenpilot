@@ -344,6 +344,8 @@ VDD 控制句柄打不开（stage: `display`）。区分 `interface_absent` 与�
 
 所有恢复阶梯（重建 monitor → 重开句柄 → 重启 PnP → physical 回退）均失败（stage: `display`）。运行 `--recover-display` 或重启系统。
 
+`set_element_value` / `type_text` 的键盘写入过程中若检测到显示失效，也会返回该错误并立即停止后续按键（`details.typed` / `details.chunks` 给出已输入量）；已输入内容不会自动撤销，恢复显示后需重新写入。
+
 <a id="e_daemon_stop_timeout"></a>
 
 ### E_DAEMON_STOP_TIMEOUT

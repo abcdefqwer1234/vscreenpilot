@@ -88,7 +88,8 @@ internal sealed class InputTextOps
                         Verified: false,
                         ObservedLength: observed?.Length,
                         InjectMs: injectMs,
-                        DurationMs: stopwatch.Elapsed.TotalMilliseconds);
+                        DurationMs: stopwatch.Elapsed.TotalMilliseconds,
+                        DisplayState: _host._display.DisplayState());
                 }
             }
             else
@@ -116,7 +117,29 @@ internal sealed class InputTextOps
             verified,
             after?.Length,
             injectMs,
-            stopwatch.Elapsed.TotalMilliseconds);
+            stopwatch.Elapsed.TotalMilliseconds,
+            DisplayState: _host._display.DisplayState());
+    }
+
+    private void EnsureDisplayReady(int typed = 0, int chunks = 0)
+    {
+        if (_host._display.IsDisplayReady())
+        {
+            return;
+        }
+
+        throw new ToolException(
+            "E_VDD_RECOVERY_REQUIRED",
+            "写入过程中虚拟屏失效，已停止按键以避免产生部分输入",
+            new JsonObject
+            {
+                ["display_state"] = _host._display.DisplayState(),
+                ["typed"] = typed,
+                ["chunks"] = chunks,
+            },
+            retryable: false,
+            hint: "先恢复虚拟屏（--recover-display 或 ensure_display），再重试；已输入内容不会自动撤销",
+            stage: "display");
     }
 
     private void EnsureTypingContinues(TrackedApp app, int typed, int chunks)
@@ -131,6 +154,10 @@ internal sealed class InputTextOps
                 hint: "重新调用 type_text；已输入的内容不会自动撤销",
                 stage: "input");
         }
+
+        // 写入过程可能跨越多块；虚拟屏中途被驱动回收时同步输入会留下半截内容，
+        // 因此在每块前检查显示状态，故障时立即中止。
+        EnsureDisplayReady(typed, chunks);
 
         if (!_host._focus.IsAppForeground(app))
         {
@@ -281,7 +308,8 @@ internal sealed class InputTextOps
             Verified: verified,
             ObservedLength: after?.Length,
             InjectMs: stopwatch.Elapsed.TotalMilliseconds,
-            DurationMs: stopwatch.Elapsed.TotalMilliseconds);
+            DurationMs: stopwatch.Elapsed.TotalMilliseconds,
+            DisplayState: _host._display.DisplayState());
     }
 
     internal TextWriteResult WriteTextUnverified(
@@ -291,6 +319,7 @@ internal sealed class InputTextOps
         int paceMs = 0,
         int chunkChars = 32)
     {
+        EnsureDisplayReady();
         string? before = target is null ? null : _host._uia.Uia.GetText(target.Element, 65536);
         var stopwatch = Stopwatch.StartNew();
         double injectMs = 0;
@@ -322,6 +351,8 @@ internal sealed class InputTextOps
 
             foreach (string chunk in parts)
             {
+                EnsureDisplayReady(typed, chunks);
+
                 if (!_host._focus.IsAppForeground(app))
                 {
                     throw new ToolException(
@@ -354,7 +385,8 @@ internal sealed class InputTextOps
             Verified: false,
             ObservedLength: after?.Length,
             InjectMs: injectMs,
-            DurationMs: stopwatch.Elapsed.TotalMilliseconds);
+            DurationMs: stopwatch.Elapsed.TotalMilliseconds,
+            DisplayState: _host._display.DisplayState());
     }
 
     internal IEnumerable<string> SplitTextChunks(string text, int chunkChars)
